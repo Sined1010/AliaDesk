@@ -56,8 +56,7 @@ pub fn build_exec(program: &str, args: &[&str]) -> Result<String> {
     Ok(parts.join(" "))
 }
 
-#[allow(dead_code)] // used via split_exec; consumers arrive in later tasks
-fn unescape_value(raw: &str) -> Result<String> {
+pub(crate) fn unescape_value(raw: &str) -> Result<String> {
     let bad = || CoreError::Invalid("bad escape in value".into());
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
@@ -78,7 +77,6 @@ fn unescape_value(raw: &str) -> Result<String> {
     Ok(out)
 }
 
-#[allow(dead_code)] // consumed by integration in a later task
 pub(crate) fn split_exec(raw_value: &str) -> Result<Vec<String>> {
     let bad = |m: &str| CoreError::Invalid(m.to_string());
     let value = unescape_value(raw_value)?;

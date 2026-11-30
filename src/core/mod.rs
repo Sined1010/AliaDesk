@@ -5,6 +5,7 @@ pub mod escape;
 pub mod fsops;
 pub mod generator;
 pub mod icons;
+pub mod integration;
 pub mod paths;
 pub mod sanitize;
 pub mod scanner;

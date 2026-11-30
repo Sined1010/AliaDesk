@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use aliadesk::core::entry::{AppEntry, Format, Kind, NewEntry};
+use aliadesk::core::error::CoreError;
+use aliadesk::core::fsops::Overwrite;
+use aliadesk::core::generator::TERMINAL_WRAP;
+use aliadesk::core::integration::*;
+use aliadesk::core::paths::XdgDirs;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+struct Fx {
+    tmp: tempfile::TempDir,
+}
+
+impl Fx {
+    fn new() -> Self {
+        let f = Self {
+            tmp: tempfile::tempdir().unwrap(),
+        };
+        fs::create_dir_all(f.p("home/Desktop")).unwrap();
+        fs::create_dir_all(f.p("home/.local/share/applications")).unwrap();
+        f
+    }
+    fn p(&self, rel: &str) -> PathBuf {
+        self.tmp.path().join(rel)
+    }
+    fn dirs(&self) -> XdgDirs {
+        XdgDirs {
+            home: self.p("home"),
+            data_home: self.p("home/.local/share"),
+            data_dirs: vec![],
+            extra_app_dirs: vec![],
+            desktop: Some(self.p("home/Desktop")),
+        }
+    }
+    fn app(&self, id: &str) -> AppEntry {
+        let path = self.p(&format!("sys/{id}"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "[Desktop Entry]\nType=Application\nName=Fox\nExec=fox\n",
+        )
+        .unwrap();
+        AppEntry {
+            id: id.into(),
+            name: "Fox".into(),
+            comment: None,
+            icon: None,
+            format: Format::System,
+            hidden: false,
+            path,
+        }
+    }
+}
+
+fn mode(p: &Path) -> u32 {
+    fs::metadata(p).unwrap().permissions().mode() & 0o7777
+}
+
+fn entry(kind: Kind) -> NewEntry {
+    NewEntry {
+        kind,
+        name: "X".into(),
+        comment: None,
+        icon: None,
+        categories: vec![],
+        terminal: false,
+        workdir: None,
+    }
+}
+
+#[test]
+fn link_unlink_roundtrip() {
+    let fx = Fx::new();
+    let app = fx.app("org.mozilla.firefox.desktop");
+    let p = link_app(&fx.dirs(), &app, Overwrite::Never).unwrap();
+    assert_eq!(p, fx.p("home/Desktop/org.mozilla.firefox.desktop"));
+    assert_eq!(mode(&p), 0o755);
+    let l = list_managed(&fx.dirs());
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0].source.as_deref(), Some("org.mozilla.firefox.desktop"));
+    assert_eq!(l[0].location, Location::Desktop);
+    unlink_app(&fx.dirs(), "org.mozilla.firefox.desktop").unwrap();
+    assert!(!p.exists());
+    unlink_app(&fx.dirs(), "org.mozilla.firefox.desktop").unwrap();
+}
+
+#[test]
+fn link_refuses_foreign_same_name() {
+    let fx = Fx::new();
+    let app = fx.app("firefox.desktop");
+    let t = fx.p("home/Desktop/firefox.desktop");
+    fs::write(&t, "foreign").unwrap();
+    let r = link_app(&fx.dirs(), &app, Overwrite::Never);
+    assert!(matches!(r, Err(CoreError::Exists(_))));
+    assert_eq!(fs::read_to_string(&t).unwrap(), "foreign");
+}
+
+#[test]
+fn unlink_never_touches_foreign() {
+    let fx = Fx::new();
+    let t = fx.p("home/Desktop/firefox.desktop");
+    fs::write(&t, "[Desktop Entry]\nName=F\n").unwrap();
+    unlink_app(&fx.dirs(), "firefox.desktop").unwrap();
+    assert!(t.exists());
+    assert!(list_managed(&fx.dirs()).is_empty());
+}
+
+#[test]
+fn desktop_status_missing_and_home() {
+    let fx = Fx::new();
+    let mut d = fx.dirs();
+    d.desktop = None;
+    assert_eq!(desktop_status(&d), DesktopStatus::Missing(None));
+    d.desktop = Some(d.home.clone());
+    assert_eq!(desktop_status(&d), DesktopStatus::Missing(None));
+    d.desktop = Some(fx.p("home/Nope"));
+    assert_eq!(
+        desktop_status(&d),
+        DesktopStatus::Missing(Some(fx.p("home/Nope")))
+    );
+    assert!(matches!(
+        link_app(&d, &fx.app("a.desktop"), Overwrite::Never),
+        Err(CoreError::DesktopUnavailable)
+    ));
+    assert_eq!(
+        desktop_status(&fx.dirs()),
+        DesktopStatus::Ready(fx.p("home/Desktop"))
+    );
+}
+
+#[test]
+fn desktop_status_readonly() {
+    let fx = Fx::new();
+    let d = fx.p("home/Desktop");
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+    let s = desktop_status(&fx.dirs());
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(s, DesktopStatus::ReadOnly(d.clone()));
+    assert_eq!(fs::read_dir(&d).unwrap().count(), 0);
+}
+
+#[test]
+fn create_desktop_and_menu_modes() {
+    let fx = Fx::new();
+    let v = create(
+        &fx.dirs(),
+        &entry(Kind::Executable("/bin/x".into())),
+        true,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        v,
+        vec![
+            fx.p("home/Desktop/aliadesk-x.desktop"),
+            fx.p("home/.local/share/applications/aliadesk-x.desktop")
+        ]
+    );
+    assert_eq!(mode(&v[0]), 0o755);
+    assert_eq!(mode(&v[1]), 0o644);
+    let l = list_managed(&fx.dirs());
+    assert_eq!(l.len(), 2);
+    assert_eq!(l[0].name, "X");
+    assert_eq!(l[0].exec_target, Some(PathBuf::from("/bin/x")));
+}
+
+#[test]
+fn update_refuses_foreign() {
+    let fx = Fx::new();
+    let t = fx.p("home/Desktop/f.desktop");
+    fs::write(&t, "[Desktop Entry]\nName=F\n").unwrap();
+    let m = Managed {
+        path: t.clone(),
+        location: Location::Desktop,
+        name: "F".into(),
+        icon: None,
+        source: None,
+        appimage: false,
+        exec_target: None,
+    };
+    let r = update(&m, &entry(Kind::Executable("/bin/x".into())));
+    assert!(matches!(r, Err(CoreError::NotManaged(_))));
+    assert_eq!(fs::read_to_string(&t).unwrap(), "[Desktop Entry]\nName=F\n");
+    assert!(matches!(remove(&m), Err(CoreError::NotManaged(_))));
+}
+
+#[test]
+fn update_and_remove_own() {
+    let fx = Fx::new();
+    let v = create(
+        &fx.dirs(),
+        &entry(Kind::Executable("/bin/x".into())),
+        false,
+        true,
+    )
+    .unwrap();
+    let m = list_managed(&fx.dirs()).remove(0);
+    let mut e = load(&m).unwrap();
+    e.name = "Y".into();
+    update(&m, &e).unwrap();
+    assert_eq!(mode(&v[0]), 0o644);
+    assert_eq!(load(&m).unwrap().name, "Y");
+    remove(&m).unwrap();
+    assert!(!v[0].exists());
+}
+
+#[test]
+fn create_rolls_back_desktop_on_menu_error() {
+    let fx = Fx::new();
+    let menu = fx.p("home/.local/share/applications");
+    fs::remove_dir(&menu).unwrap();
+    fs::write(&menu, "i am a file").unwrap();
+    let r = create(
+        &fx.dirs(),
+        &entry(Kind::Executable("/bin/x".into())),
+        true,
+        true,
+    );
+    assert!(r.is_err());
+    assert!(!fx.p("home/Desktop/aliadesk-x.desktop").exists());
+}
+
+#[test]
+fn create_same_name_twice_gets_suffix() {
+    let fx = Fx::new();
+    let e = entry(Kind::Executable("/bin/x".into()));
+    let a = create(&fx.dirs(), &e, true, false).unwrap();
+    let b = create(&fx.dirs(), &e, true, false).unwrap();
+    assert_eq!(a[0].file_name().unwrap(), "aliadesk-x.desktop");
+    assert_eq!(b[0].file_name().unwrap(), "aliadesk-x-2.desktop");
+    // foreign file blocks a name in either dir: same suffix for both
+    fs::write(
+        fx.p("home/.local/share/applications/aliadesk-x-3.desktop"),
+        "f",
+    )
+    .unwrap();
+    let c = create(&fx.dirs(), &e, true, true).unwrap();
+    assert_eq!(c[0].file_name().unwrap(), "aliadesk-x-4.desktop");
+    assert_eq!(c[1].file_name().unwrap(), "aliadesk-x-4.desktop");
+}
+
+#[test]
+fn load_terminal_wrapped_roundtrip() {
+    if TERMINAL_WRAP.is_none() {
+        return;
+    }
+    let fx = Fx::new();
+    let mut e = entry(Kind::Executable("/home/x/my script.sh".into()));
+    e.terminal = true;
+    create(&fx.dirs(), &e, false, true).unwrap();
+    let m = list_managed(&fx.dirs()).remove(0);
+    assert_eq!(m.exec_target, Some(PathBuf::from("/home/x/my script.sh")));
+    assert_eq!(load(&m).unwrap(), e);
+}
+
+#[test]
+fn load_roundtrips_render() {
+    let fx = Fx::new();
+    let kinds = [
+        Kind::AppImage("/home/x/Apps/a b.AppImage".into()),
+        Kind::Executable("/home/x/bin/run".into()),
+        Kind::Open("/home/x/Doc.pdf".into()),
+        Kind::Url("https://example.org/a?b=1&c=2".into()),
+    ];
+    for (i, k) in kinds.into_iter().enumerate() {
+        let mut e = entry(k.clone());
+        e.name = format!("Name {i} \\ back");
+        e.comment = Some("Kommentar".into());
+        e.categories = vec!["Utility".into(), "Office".into()];
+        if matches!(k, Kind::AppImage(_) | Kind::Executable(_)) {
+            e.workdir = Some("/home/x".into());
+            e.icon = Some("utilities-terminal".into());
+        }
+        let v = create(&fx.dirs(), &e, false, true).unwrap();
+        let m = list_managed(&fx.dirs())
+            .into_iter()
+            .find(|m| m.path == v[0])
+            .unwrap();
+        assert_eq!(m.appimage, matches!(k, Kind::AppImage(_)));
+        assert_eq!(load(&m).unwrap(), e, "{k:?}");
+    }
+}
+
+#[test]
+fn list_skips_symlinks_and_foreign() {
+    let fx = Fx::new();
+    let v = create(
+        &fx.dirs(),
+        &entry(Kind::Executable("/bin/x".into())),
+        true,
+        false,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&v[0], fx.p("home/Desktop/link.desktop")).unwrap();
+    fs::write(
+        fx.p("home/Desktop/readme.txt"),
+        "[Desktop Entry]\nX-AliaDesk-Managed=true\n",
+    )
+    .unwrap();
+    assert_eq!(list_managed(&fx.dirs()).len(), 1);
+}

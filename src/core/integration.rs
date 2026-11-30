@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Composes the core pieces into the operations the UI calls. Only files carrying
+//! our marker are ever listed, rewritten or removed.
+use super::{
+    entry::{APPIMAGE_KEY, AppEntry, Kind, NewEntry, SOURCE_KEY},
+    error::{CoreError, Result},
+    escape::{split_exec, unescape_value},
+    fsops::{Overwrite, is_managed, reject_symlink, remove_managed, write_atomic},
+    generator::{TERMINAL_WRAP, render, render_copy},
+    icons::FALLBACK_ICON,
+    paths::XdgDirs,
+    sanitize::{sanitize_file_name, slug, validate_url},
+};
+use freedesktop_desktop_entry::DesktopEntry;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Location {
+    Desktop,
+    Menu,
+}
+
+impl Location {
+    fn mode(self) -> u32 {
+        match self {
+            Location::Desktop => 0o755,
+            Location::Menu => 0o644,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Managed {
+    pub path: PathBuf,
+    pub location: Location,
+    pub name: String,
+    pub icon: Option<String>,
+    pub source: Option<String>,
+    pub appimage: bool,
+    pub exec_target: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopStatus {
+    Ready(PathBuf),
+    Missing(Option<PathBuf>),
+    ReadOnly(PathBuf),
+}
+
+pub fn desktop_status(dirs: &XdgDirs) -> DesktopStatus {
+    let Some(d) = &dirs.desktop else {
+        return DesktopStatus::Missing(None);
+    };
+    let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if canon(d) == canon(&dirs.home) {
+        return DesktopStatus::Missing(None);
+    }
+    if !fs::metadata(d).is_ok_and(|m| m.is_dir()) {
+        return DesktopStatus::Missing(Some(d.clone()));
+    }
+    let probe = d.join(format!(".aliadesk-probe-{}", std::process::id()));
+    match write_atomic(&probe, b"", 0o600, Overwrite::Never) {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe); // our own probe file
+            DesktopStatus::Ready(d.clone())
+        }
+        Err(_) => DesktopStatus::ReadOnly(d.clone()),
+    }
+}
+
+fn parse(path: &Path) -> Result<DesktopEntry> {
+    let text = fs::read_to_string(path)?;
+    let de = DesktopEntry::from_str(path, &text, None::<&[&str]>)
+        .map_err(|e| CoreError::Invalid(e.to_string()))?;
+    Ok(de)
+}
+
+/// Unescaped value of an unlocalized key.
+fn val(de: &DesktopEntry, key: &str) -> Option<String> {
+    let raw = de.desktop_entry(key)?;
+    Some(unescape_value(raw).unwrap_or_else(|_| raw.to_owned()))
+}
+
+/// Exec argv without a leading terminal wrapper, plus whether it was there.
+fn argv(de: &DesktopEntry) -> Result<(Vec<String>, bool)> {
+    let raw = de
+        .desktop_entry("Exec")
+        .ok_or_else(|| CoreError::Invalid("no Exec".into()))?;
+    let mut v = split_exec(raw)?;
+    if let Some(w) = TERMINAL_WRAP
+        && v.len() > w.len()
+        && v.iter().zip(w).all(|(a, b)| a == b)
+    {
+        v.drain(..w.len());
+        return Ok((v, true));
+    }
+    Ok((v, false))
+}
+
+fn exec_target(argv: &[String]) -> Option<PathBuf> {
+    match argv {
+        [p] if p.starts_with('/') => Some(p.into()),
+        [x, t] if x == "xdg-open" => Some(t.into()),
+        _ => None,
+    }
+}
+
+fn managed_from(path: PathBuf, location: Location) -> Result<Managed> {
+    let de = parse(&path)?;
+    Ok(Managed {
+        location,
+        name: val(&de, "Name").unwrap_or_default(),
+        icon: val(&de, "Icon"),
+        source: val(&de, SOURCE_KEY),
+        appimage: de.desktop_entry(APPIMAGE_KEY) == Some("true"),
+        // unparsable Exec: target unknown, the listing still works
+        exec_target: argv(&de).ok().and_then(|(a, _)| exec_target(&a)),
+        path,
+    })
+}
+
+pub fn list_managed(dirs: &XdgDirs) -> Vec<Managed> {
+    let places = [
+        (dirs.desktop.clone(), Location::Desktop),
+        (Some(dirs.menu_dir()), Location::Menu),
+    ];
+    let mut out = Vec::new();
+    for (dir, loc) in places {
+        let Some(Ok(rd)) = dir.map(fs::read_dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let is_file = fs::symlink_metadata(&p).is_ok_and(|m| m.is_file());
+            if is_file
+                && p.extension().is_some_and(|x| x == "desktop")
+                && is_managed(&p)
+                && let Ok(m) = managed_from(p, loc)
+            {
+                out.push(m);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+pub fn link_app(dirs: &XdgDirs, app: &AppEntry, ow: Overwrite) -> Result<PathBuf> {
+    let DesktopStatus::Ready(d) = desktop_status(dirs) else {
+        return Err(CoreError::DesktopUnavailable);
+    };
+    let id = sanitize_file_name(&app.id)?;
+    let text = render_copy(&fs::read_to_string(&app.path)?, &id)?;
+    let target = d.join(&id);
+    write_atomic(&target, text.as_bytes(), Location::Desktop.mode(), ow)?;
+    Ok(target)
+}
+
+pub fn unlink_app(dirs: &XdgDirs, app_id: &str) -> Result<()> {
+    for m in list_managed(dirs) {
+        if m.location == Location::Desktop && m.source.as_deref() == Some(app_id) {
+            remove_managed(&m.path)?;
+        }
+    }
+    Ok(())
+}
+
+fn taken(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok()
+}
+
+pub fn create(dirs: &XdgDirs, e: &NewEntry, desktop: bool, menu: bool) -> Result<Vec<PathBuf>> {
+    let text = render(e)?;
+    let desktop_dir = if desktop {
+        match desktop_status(dirs) {
+            DesktopStatus::Ready(d) => Some(d),
+            _ => return Err(CoreError::DesktopUnavailable),
+        }
+    } else {
+        None
+    };
+    let menu_dir = menu.then(|| dirs.menu_dir());
+    let s = slug(&e.name);
+    for n in 1..=99 {
+        let file = if n == 1 {
+            format!("aliadesk-{s}.desktop")
+        } else {
+            format!("aliadesk-{s}-{n}.desktop")
+        };
+        let dp = desktop_dir.as_ref().map(|d| d.join(&file));
+        let mp = menu_dir.as_ref().map(|d| d.join(&file));
+        if dp.iter().chain(&mp).any(|p| taken(p)) {
+            continue;
+        }
+        let mut done = Vec::new();
+        if let Some(p) = &dp {
+            match write_atomic(p, text.as_bytes(), 0o755, Overwrite::Never) {
+                Ok(()) => done.push(p.clone()),
+                Err(CoreError::Exists(_)) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        if let (Some(p), Some(dir)) = (&mp, &menu_dir) {
+            let r = fs::create_dir_all(dir)
+                .map_err(CoreError::from)
+                .and_then(|()| write_atomic(p, text.as_bytes(), 0o644, Overwrite::Never));
+            match r {
+                Ok(()) => done.push(p.clone()),
+                Err(err) => {
+                    for d in &done {
+                        let _ = fs::remove_file(d); // written by us a moment ago
+                    }
+                    if matches!(err, CoreError::Exists(_)) {
+                        continue;
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        return Ok(done);
+    }
+    Err(CoreError::Invalid("too many entries with this name".into()))
+}
+
+pub fn update(m: &Managed, e: &NewEntry) -> Result<()> {
+    reject_symlink(&m.path)?;
+    if !is_managed(&m.path) {
+        return Err(CoreError::NotManaged(m.path.clone()));
+    }
+    let text = render(e)?;
+    write_atomic(
+        &m.path,
+        text.as_bytes(),
+        m.location.mode(),
+        Overwrite::Confirmed,
+    )
+}
+
+pub fn remove(m: &Managed) -> Result<()> {
+    remove_managed(&m.path)
+}
+
+pub fn load(m: &Managed) -> Result<NewEntry> {
+    if !is_managed(&m.path) {
+        return Err(CoreError::NotManaged(m.path.clone()));
+    }
+    let de = parse(&m.path)?;
+    let (argv, wrapped) = argv(&de)?;
+    let bad = || CoreError::Invalid("unexpected Exec".into());
+    let kind = if de.desktop_entry(APPIMAGE_KEY) == Some("true") {
+        Kind::AppImage(exec_target(&argv).ok_or_else(bad)?)
+    } else {
+        match argv.as_slice() {
+            [x, t] if x == "xdg-open" => match validate_url(t) {
+                Ok(u) => Kind::Url(u),
+                Err(_) => Kind::Open(t.into()),
+            },
+            [p] => Kind::Executable(p.into()),
+            _ => return Err(bad()),
+        }
+    };
+    Ok(NewEntry {
+        kind,
+        name: val(&de, "Name").unwrap_or_default(),
+        comment: val(&de, "Comment"),
+        icon: val(&de, "Icon").filter(|i| i != FALLBACK_ICON),
+        categories: val(&de, "Categories")
+            .unwrap_or_default()
+            .split(';')
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        terminal: wrapped || de.desktop_entry("Terminal") == Some("true"),
+        workdir: val(&de, "Path").map(PathBuf::from),
+    })
+}
