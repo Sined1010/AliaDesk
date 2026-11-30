@@ -173,3 +173,24 @@ fn follows_symlinked_entry() {
     assert_eq!(r[0].format, Format::Flatpak);
     assert!(r[0].path.starts_with(&dir));
 }
+
+#[test]
+fn minimal_hidden_override_without_type_shadows_system() {
+    let fx = Fx::new();
+    fx.put(&format!("{SYS}/foo.desktop"), &app("Sys", ""));
+    fx.put(
+        &format!("{USER}/foo.desktop"),
+        "[Desktop Entry]\nHidden=true\n",
+    );
+    assert!(fx.scan().is_empty());
+}
+
+#[test]
+fn appimage_by_quoted_exec() {
+    let fx = Fx::new();
+    fx.put(
+        &format!("{USER}/q.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Q\nExec=\"/opt/My App.AppImage\" %U\n",
+    );
+    assert_eq!(fx.scan()[0].format, Format::AppImage);
+}

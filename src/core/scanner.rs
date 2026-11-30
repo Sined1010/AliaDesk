@@ -25,10 +25,10 @@ pub fn scan(dirs: &XdgDirs, locales: &[String]) -> Vec<AppEntry> {
             let Ok(de) = DesktopEntry::from_path(&file, Some(locales)) else {
                 continue;
             };
+            seen.insert(id.clone());
             if de.type_() != Some("Application") {
                 continue;
             }
-            seen.insert(id.clone());
             let name = de.name(locales).map(|n| n.into_owned()).unwrap_or_else(|| {
                 file.file_stem()
                     .map(|s| s.to_string_lossy().into_owned())
@@ -84,7 +84,7 @@ pub fn detect_format(path: &Path, entry: &DesktopEntry, dirs: &XdgDirs) -> Forma
         .is_some_and(|g| g.0.keys().any(|k| k.starts_with("X-AppImage-")));
     let appimage_exec = entry
         .exec()
-        .and_then(|e| e.split_whitespace().next())
+        .and_then(first_token)
         .is_some_and(|t| t.to_lowercase().ends_with(".appimage"));
     if appimage_key || appimage_exec {
         return Format::AppImage;
@@ -94,4 +94,21 @@ pub fn detect_format(path: &Path, entry: &DesktopEntry, dirs: &XdgDirs) -> Forma
     } else {
         Format::System
     }
+}
+
+/// First Exec token; a leading `"` runs to the next unescaped `"`.
+fn first_token(exec: &str) -> Option<String> {
+    let Some(rest) = exec.trim_start().strip_prefix('"') else {
+        return exec.split_whitespace().next().map(str::to_owned);
+    };
+    let mut tok = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => tok.extend(chars.next()),
+            _ => tok.push(c),
+        }
+    }
+    Some(tok)
 }
