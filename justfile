@@ -27,7 +27,7 @@ run *args:
 
 # fmt, clippy, tests
 check:
-    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+    cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
 
 # licenses, bans (no network crates), sources, advisories
 audit:
@@ -36,7 +36,8 @@ audit:
 deb:
     cargo deb --locked
 
-install: build-release
+# Does not build: run `just build-release` first, then `sudo just install`.
+install:
     install -Dm0755 {{ cargo-target-dir / 'release' / name }} {{bin-dst}}
     install -Dm0644 {{ 'resources' / desktop }} {{desktop-dst}}
     install -Dm0644 {{ 'resources' / appdata }} {{appdata-dst}}

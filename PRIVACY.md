@@ -5,7 +5,7 @@ AliaDesk is built to work strictly offline.
 ## What it does not do
 
 - It contains no HTTP, TLS or DNS code. The crates needed for that (reqwest, hyper, rustls, openssl, hickory and others) are banned in `deny.toml`, and CI fails if one appears in the dependency tree.
-- No telemetry, no analytics, no update checks, no logging, no log files, no caches.
+- No telemetry, no analytics, no update checks, no log files, no caches; nothing is written to disk about your usage (a localization error may print one line to stderr).
 - It never executes anything, AppImages included.
 
 ## What it does use
@@ -15,6 +15,7 @@ AliaDesk is built to work strictly offline.
 ## What it stores
 
 - Three settings in cosmic-config, under `~/.config/cosmic/io.github.sined1010.AliaDesk/`: `appimage_dir`, `show_hidden`, `filter`.
+- AppImage files: copied or moved into your AppImage folder and made executable only if you choose that; removal deletes only what you confirm (and only inside the AppImage folder).
 - `.desktop` files, only where you ask for them (your desktop folder, `~/.local/share/applications`, the AppImage folder you chose).
 
 ## Check it yourself

@@ -24,6 +24,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: ${{ steps.tc.outputs.channel }}
+      - run: cargo test --locked
+      - run: cargo install --locked cargo-deny@0.22.2
+      - run: cargo deny check
       - run: cargo install --locked cargo-deb@3.8.0
       - run: cargo deb --locked
       - name: Checksums

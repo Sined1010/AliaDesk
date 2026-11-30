@@ -23,8 +23,10 @@ sudo apt install ./aliadesk_*.deb
 sudo apt install libxkbcommon-dev libexpat1-dev libfontconfig-dev libfreetype-dev pkg-config cmake just
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # the pinned toolchain is picked up from rust-toolchain.toml
 just build-release
-just install          # to /usr; use `just prefix=$HOME/.local install` for a user install
+sudo just install     # to /usr; user install: `just prefix=$HOME/.local install`
 ```
+
+`just install` and `just uninstall` only copy or remove files and never rebuild, so run `just build-release` as your normal user first (otherwise sudo would build as root).
 
 Other targets: `just run`, `just check` (fmt, clippy, tests), `just audit` (cargo-deny), `just deb`.
 
