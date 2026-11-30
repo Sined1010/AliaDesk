@@ -82,7 +82,8 @@ pub enum Field {
 /// What Save does.
 #[derive(Debug, Clone)]
 pub enum Plan {
-    Update(Vec<Managed>, NewEntry),
+    /// Carried files, entry, chmod 0o755 on the program first.
+    Update(Vec<Managed>, NewEntry, bool),
     Import(PathBuf, ImportOptions),
     /// Entry, desktop, menu, chmod 0o755 on the program first.
     Create(NewEntry, bool, bool, bool),
@@ -165,9 +166,15 @@ impl Draft {
         matches!(self.ty, Type::AppImage | Type::Program)
     }
 
-    /// "Ausführbar machen" is offered for a new AppImage or program without execute bit.
+    /// "Ausführbar machen" is offered for a file without execute bit: a new AppImage, or a
+    /// program, also when edited (it can get a new file then; an AppImage keeps its file).
     pub fn exec_offered(&self) -> bool {
-        self.edit.is_none() && self.needs_exec && matches!(self.ty, Type::AppImage | Type::Program)
+        self.needs_exec
+            && match self.ty {
+                Type::AppImage => self.edit.is_none(),
+                Type::Program => true,
+                Type::Open | Type::Url => false,
+            }
     }
 
     pub fn update(&mut self, f: Field) {
@@ -269,14 +276,14 @@ impl Draft {
     /// `None` keeps Save disabled.
     pub fn plan(&self, ow: Overwrite) -> Option<Plan> {
         let e = self.entry()?;
+        let chmod = self.exec_offered() && self.make_executable;
         if let Some(ms) = &self.edit {
-            return Some(Plan::Update(ms.clone(), e));
+            return Some(Plan::Update(ms.clone(), e, chmod));
         }
         let menu = self.menu && self.menu_shown();
         if !self.desktop && !menu {
             return None;
         }
-        let chmod = self.exec_offered() && self.make_executable;
         Some(match e.kind {
             Kind::AppImage(src) => Plan::Import(
                 src,
@@ -734,12 +741,43 @@ mod tests {
             let mut d = Draft::new(ty);
             d.needs_exec = true;
             assert_eq!(d.exec_offered(), offered, "{ty:?}");
+            // an edited program can get a new file; an edited AppImage keeps its file
             d.edit = Some(vec![managed("/h/Desktop/a.desktop", Location::Desktop)]);
-            assert!(!d.exec_offered(), "{ty:?} when editing");
+            assert_eq!(d.exec_offered(), ty == Type::Program, "{ty:?} when editing");
         }
         // AppImages keep their ticked default
         assert!(Draft::new(Type::AppImage).make_executable);
         assert!(!Draft::new(Type::Program).make_executable);
+    }
+
+    #[test]
+    fn editing_a_program_onto_a_non_executable_file_can_chmod_it() {
+        let e = NewEntry {
+            kind: Kind::Executable("/h/bin/old.sh".into()),
+            name: "Run".into(),
+            comment: None,
+            icon: None,
+            categories: vec![],
+            terminal: false,
+            workdir: None,
+        };
+        let ms = vec![managed(
+            "/h/Desktop/aliadesk-run.desktop",
+            Location::Desktop,
+        )];
+        let mut d = Draft::edit(e, ms);
+        d.set_path(PickTarget::File, "/h/bin/new.sh".into());
+        let file = d.file.clone();
+        d.update(Field::Probed(file, None, true, false));
+        assert!(d.exec_offered() && !d.make_executable);
+        let Some(Plan::Update(_, _, false)) = d.plan(Overwrite::Never) else {
+            panic!("expected an update without chmod");
+        };
+        d.update(Field::Exec(true));
+        let Some(Plan::Update(_, e, true)) = d.plan(Overwrite::Never) else {
+            panic!("expected an update with chmod");
+        };
+        assert_eq!(e.kind, Kind::Executable("/h/bin/new.sh".into()));
     }
 
     #[test]
@@ -764,8 +802,8 @@ mod tests {
         assert!(d.desktop && d.menu);
         d.update(Field::Name("T2".into()));
         d.update(Field::ClearIcon);
-        let Some(Plan::Update(got, e)) = d.plan(Overwrite::Never) else {
-            panic!("expected an update");
+        let Some(Plan::Update(got, e, false)) = d.plan(Overwrite::Never) else {
+            panic!("expected an update without chmod");
         };
         assert_eq!(got, ms);
         assert_eq!(e.name, "T2");

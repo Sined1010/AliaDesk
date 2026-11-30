@@ -644,7 +644,10 @@ impl AppModel {
         let dir = self.config.appimage_dir.clone();
         blocking(
             move |dirs| match plan {
-                Plan::Update(ms, e) => ms.iter().try_for_each(|m| integration::update(m, &e)),
+                Plan::Update(ms, e, chmod) => {
+                    prepare(&e, chmod)?;
+                    ms.iter().try_for_each(|m| integration::update(m, &e))
+                }
                 Plan::Import(src, o) => {
                     let dir = appimage_dir(dir.as_deref(), &dirs.home);
                     let target = appimage::planned_target(&dir, &src, o.placement);
@@ -655,11 +658,7 @@ impl AppModel {
                     appimage::import(dirs, &dir, &src, &o).map(drop)
                 }
                 Plan::Create(e, desktop, menu, chmod) => {
-                    // validate first, so a refused entry never leaves a chmod behind
-                    generator::render(&e)?;
-                    if chmod && let Kind::Executable(p) = &e.kind {
-                        make_executable(p)?;
-                    }
+                    prepare(&e, chmod)?;
                     integration::create(dirs, &e, desktop, menu).map(drop)
                 }
             },
@@ -743,6 +742,16 @@ fn blocking<T: Send + 'static>(
         },
         move |r| cosmic::Action::App(done(r.map_err(Arc::new))),
     )
+}
+
+/// Validates the entry, then makes its program executable if asked: a refused entry
+/// never leaves a chmod behind.
+fn prepare(e: &NewEntry, chmod: bool) -> error::Result<()> {
+    generator::render(e)?;
+    if chmod && let Kind::Executable(p) = &e.kind {
+        make_executable(p)?;
+    }
+    Ok(())
 }
 
 fn load() -> Task<cosmic::Action<Message>> {
@@ -881,7 +890,7 @@ fn error_text(e: &CoreError) -> String {
         CoreError::Exists(p) => fl!("error-exists", path = p.display().to_string()),
         CoreError::NotManaged(p) => fl!("error-not-managed", path = p.display().to_string()),
         // `%` and `=` are refused in a program path (see build_exec): renaming fixes it
-        CoreError::UnsafePath(p) if p.contains(['%', '=']) => {
+        CoreError::UnsafePath(p) if p.starts_with('/') && p.contains(['%', '=']) => {
             fl!("error-unsafe-rename", path = p.as_str())
         }
         CoreError::UnsafePath(p) => fl!("error-unsafe-path", path = p.as_str()),
@@ -903,8 +912,11 @@ mod tests {
         assert!(t.contains("/h/50%off.sh") && t.contains("rename"), "{t}");
         let t = error_text(&CoreError::UnsafePath("/h/a=b".into()));
         assert!(t.contains("rename"), "{t}");
-        let t = error_text(&CoreError::UnsafePath("symlink: /h/x".into()));
-        assert!(!t.contains("rename") && t.contains("symlink: /h/x"), "{t}");
+        let t = error_text(&CoreError::UnsafePath("symlink: /h/a=b".into()));
+        assert!(
+            !t.contains("rename") && t.contains("symlink: /h/a=b"),
+            "{t}"
+        );
         let io = io::Error::from(io::ErrorKind::PermissionDenied);
         let reason = io.to_string();
         let t = error_text(&CoreError::Io(io));
