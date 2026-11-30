@@ -206,10 +206,14 @@ pub(crate) fn move_with(
             Err(e) => return Err(e.into()),
         },
     }
-    // dst is complete and ours (never src itself: same path fails as Exists, rename returns
-    // early). If src stays, drop dst so no second copy is left behind; src keeps the data.
+    // dst is complete and never src itself (same path fails as Exists, rename returns early).
+    // If src stays, drop dst so no second copy is left behind; src keeps the data. After a
+    // Confirmed cross-device move this leaves nothing at dst (its old file is already replaced).
+    // If src is gone anyway, dst is the only copy and stays.
     if let Err(e) = fs::remove_file(src) {
-        let _ = fs::remove_file(dst);
+        if fs::symlink_metadata(src).is_ok() {
+            let _ = fs::remove_file(dst);
+        }
         return Err(e.into());
     }
     Ok(())
@@ -359,6 +363,21 @@ mod tests {
         assert_eq!(fs::read(&t).unwrap(), b"bytes");
         assert!(!s.exists());
         assert!(no_tmp_left(d.path()));
+    }
+
+    /// src vanished on its own (concurrent delete, NFS): dst is the only copy and must stay.
+    #[test]
+    fn move_keeps_dst_when_src_is_already_gone() {
+        let d = tempdir().unwrap();
+        let s = d.path().join("s");
+        let t = d.path().join("t");
+        fs::write(&s, b"only").unwrap();
+        let r = move_with(&s, &t, Overwrite::Never, |a, b| {
+            fs::hard_link(a, b)?;
+            fs::remove_file(a)
+        });
+        assert!(matches!(r, Err(CoreError::Io(e)) if e.kind() == ErrorKind::NotFound));
+        assert_eq!(fs::read(&t).unwrap(), b"only");
     }
 
     #[test]
