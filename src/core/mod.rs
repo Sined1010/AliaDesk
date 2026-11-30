@@ -7,3 +7,4 @@ pub mod generator;
 pub mod icons;
 pub mod paths;
 pub mod sanitize;
+pub mod scanner;

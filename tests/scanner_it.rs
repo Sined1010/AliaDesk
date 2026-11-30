@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use aliadesk::core::entry::{AppEntry, Format};
+use aliadesk::core::paths::XdgDirs;
+use aliadesk::core::scanner::scan;
+use std::fs;
+use std::path::PathBuf;
+
+struct Fx {
+    tmp: tempfile::TempDir,
+}
+
+impl Fx {
+    fn new() -> Self {
+        Self {
+            tmp: tempfile::tempdir().unwrap(),
+        }
+    }
+    fn p(&self, rel: &str) -> PathBuf {
+        self.tmp.path().join(rel)
+    }
+    fn put(&self, rel: &str, body: &str) -> PathBuf {
+        let f = self.p(rel);
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, body).unwrap();
+        f
+    }
+    fn dirs(&self) -> XdgDirs {
+        XdgDirs {
+            home: self.p("home"),
+            data_home: self.p("home/.local/share"),
+            data_dirs: vec![self.p("usr/share")],
+            extra_app_dirs: vec![
+                self.p("var/lib/flatpak/exports/share/applications"),
+                self.p("var/lib/snapd/desktop/applications"),
+            ],
+            desktop: None,
+        }
+    }
+    fn scan(&self) -> Vec<AppEntry> {
+        scan(&self.dirs(), &[])
+    }
+}
+
+fn app(name: &str, extra: &str) -> String {
+    format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\n{extra}")
+}
+
+const USER: &str = "home/.local/share/applications";
+const SYS: &str = "usr/share/applications";
+
+#[test]
+fn user_overrides_system_by_id() {
+    let fx = Fx::new();
+    fx.put(&format!("{SYS}/foo.desktop"), &app("Sys", ""));
+    fx.put(&format!("{USER}/foo.desktop"), &app("Usr", ""));
+    let r = fx.scan();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].name, "Usr");
+    assert_eq!(r[0].format, Format::User);
+}
+
+#[test]
+fn hidden_user_entry_shadows_system() {
+    let fx = Fx::new();
+    fx.put(&format!("{SYS}/foo.desktop"), &app("Sys", ""));
+    fx.put(&format!("{USER}/foo.desktop"), &app("Usr", "Hidden=true\n"));
+    let r = fx.scan();
+    assert_eq!(r.len(), 1);
+    assert!(r[0].hidden);
+}
+
+#[test]
+fn nodisplay_flagged() {
+    let fx = Fx::new();
+    fx.put(&format!("{SYS}/a.desktop"), &app("A", "NoDisplay=true\n"));
+    fx.put(&format!("{SYS}/b.desktop"), &app("B", ""));
+    let r = fx.scan();
+    assert!(r[0].hidden);
+    assert!(!r[1].hidden);
+}
+
+#[test]
+fn type_link_dropped() {
+    let fx = Fx::new();
+    fx.put(
+        &format!("{SYS}/l.desktop"),
+        "[Desktop Entry]\nType=Link\nName=L\nURL=http://x\n",
+    );
+    fx.put(&format!("{SYS}/n.desktop"), "[Desktop Entry]\nName=N\n");
+    assert!(fx.scan().is_empty());
+}
+
+#[test]
+fn subdir_id() {
+    let fx = Fx::new();
+    fx.put(&format!("{SYS}/kde/foo.desktop"), &app("Foo", ""));
+    assert_eq!(fx.scan()[0].id, "kde-foo.desktop");
+}
+
+#[test]
+fn badges() {
+    let fx = Fx::new();
+    fx.put(
+        "var/lib/flatpak/exports/share/applications/fp.desktop",
+        &app("Fp", ""),
+    );
+    fx.put(
+        "var/lib/snapd/desktop/applications/sn.desktop",
+        &app("Sn", "X-SnapInstanceName=sn\n"),
+    );
+    fx.put(
+        &format!("{SYS}/ai.desktop"),
+        &app("Ai", "X-AppImage-Version=1\n"),
+    );
+    fx.put(&format!("{USER}/us.desktop"), &app("Us", ""));
+    fx.put(&format!("{SYS}/sy.desktop"), &app("Sy", ""));
+    let r = fx.scan();
+    let f = |id: &str| r.iter().find(|e| e.id == id).unwrap().format;
+    assert_eq!(f("fp.desktop"), Format::Flatpak);
+    assert_eq!(f("sn.desktop"), Format::Snap);
+    assert_eq!(f("ai.desktop"), Format::AppImage);
+    assert_eq!(f("us.desktop"), Format::User);
+    assert_eq!(f("sy.desktop"), Format::System);
+}
+
+#[test]
+fn appimage_by_exec_and_flatpak_by_key() {
+    let fx = Fx::new();
+    fx.put(
+        &format!("{USER}/a.desktop"),
+        "[Desktop Entry]\nType=Application\nName=A\nExec=/h/Foo.AppImage --x\n",
+    );
+    fx.put(&format!("{SYS}/f.desktop"), &app("F", "X-Flatpak=org.f\n"));
+    let r = fx.scan();
+    assert_eq!(r[0].format, Format::AppImage);
+    assert_eq!(r[1].format, Format::Flatpak);
+}
+
+#[test]
+fn localized_name() {
+    let fx = Fx::new();
+    fx.put(
+        &format!("{SYS}/c.desktop"),
+        &app("Calc", "Name[de]=Rechner\n"),
+    );
+    let r = scan(&fx.dirs(), &["de".to_string()]);
+    assert_eq!(r[0].name, "Rechner");
+}
+
+#[test]
+fn broken_file_skipped() {
+    let fx = Fx::new();
+    fx.put(
+        &format!("{SYS}/bad.desktop"),
+        "\u{0}\u{1}not a desktop file",
+    );
+    fx.put(&format!("{SYS}/ok.desktop"), &app("Ok", ""));
+    fs::write(fx.p(SYS).join("bin.desktop"), [0xff, 0xfe, 0x00]).unwrap();
+    let r = fx.scan();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].id, "ok.desktop");
+}
+
+#[test]
+fn follows_symlinked_entry() {
+    let fx = Fx::new();
+    let target = fx.put("store/real.desktop", &app("Real", ""));
+    let dir = fx.p("var/lib/flatpak/exports/share/applications");
+    fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("real.desktop")).unwrap();
+    let r = fx.scan();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].format, Format::Flatpak);
+    assert!(r[0].path.starts_with(&dir));
+}

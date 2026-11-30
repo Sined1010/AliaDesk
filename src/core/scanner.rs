@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Finds installed apps in all XDG application dirs. RAM only, nothing is executed.
+use crate::core::entry::{AppEntry, Format};
+use crate::core::paths::{XdgDirs, desktop_file_id};
+use freedesktop_desktop_entry::DesktopEntry;
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
+/// Scans every app dir in priority order; the first occurrence of an ID wins.
+pub fn scan(dirs: &XdgDirs, locales: &[String]) -> Vec<AppEntry> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for dir in dirs.app_dirs() {
+        let mut files = Vec::new();
+        collect(&dir, &mut files);
+        files.sort();
+        for file in files {
+            let Some(id) = desktop_file_id(&dir, &file) else {
+                continue;
+            };
+            if seen.contains(&id) {
+                continue;
+            }
+            let Ok(de) = DesktopEntry::from_path(&file, Some(locales)) else {
+                continue;
+            };
+            if de.type_() != Some("Application") {
+                continue;
+            }
+            seen.insert(id.clone());
+            let name = de.name(locales).map(|n| n.into_owned()).unwrap_or_else(|| {
+                file.file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+            out.push(AppEntry {
+                format: detect_format(&file, &de, dirs),
+                comment: de.comment(locales).map(|c| c.into_owned()),
+                icon: de.icon().map(str::to_owned),
+                hidden: de.no_display() || de.hidden(),
+                id,
+                name,
+                path: file,
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+/// Recursive `*.desktop` walk; symlinked files are followed, symlinked dirs are not entered.
+fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            collect(&p, out);
+        } else if (ft.is_file() || (ft.is_symlink() && fs::metadata(&p).is_ok_and(|m| m.is_file())))
+            && p.extension().is_some_and(|x| x == "desktop")
+        {
+            out.push(p);
+        }
+    }
+}
+
+/// Order: Flatpak, Snap, AppImage, User, System.
+pub fn detect_format(path: &Path, entry: &DesktopEntry, dirs: &XdgDirs) -> Format {
+    if path.to_string_lossy().contains("/flatpak/exports/") || entry.flatpak().is_some() {
+        return Format::Flatpak;
+    }
+    if path.starts_with("/var/lib/snapd/") || entry.desktop_entry("X-SnapInstanceName").is_some() {
+        return Format::Snap;
+    }
+    let appimage_key = entry
+        .groups
+        .desktop_entry()
+        .is_some_and(|g| g.0.keys().any(|k| k.starts_with("X-AppImage-")));
+    let appimage_exec = entry
+        .exec()
+        .and_then(|e| e.split_whitespace().next())
+        .is_some_and(|t| t.to_lowercase().ends_with(".appimage"));
+    if appimage_key || appimage_exec {
+        return Format::AppImage;
+    }
+    if path.starts_with(&dirs.data_home) {
+        Format::User
+    } else {
+        Format::System
+    }
+}
