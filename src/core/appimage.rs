@@ -126,6 +126,17 @@ pub fn import(
     }
 }
 
+/// Where `import` puts the file for Move/Copy, in the canonical folder like `ensure_dir`;
+/// `None` for InPlace (never overwrites), a missing folder or a bad name.
+/// Lets the UI check that an overwrite confirmation still matches the target.
+pub fn planned_target(appimage_dir: &Path, src: &Path, p: Placement) -> Option<PathBuf> {
+    if p == Placement::InPlace {
+        return None;
+    }
+    let name = appimage_file_name(src.file_name()?.to_str()?).ok()?;
+    Some(fs::canonicalize(appimage_dir).ok()?.join(name))
+}
+
 /// Best effort; the original error is what the caller sees.
 fn rollback(p: Placement, src: &Path, target: &Path) {
     match p {

@@ -87,6 +87,14 @@ pub enum Plan {
     Create(NewEntry, bool, bool),
 }
 
+/// `Confirmed` only if the user confirmed exactly the path the import will now write.
+pub fn overwrite_for(confirmed: Option<&Path>, target: Option<&Path>) -> Overwrite {
+    match (confirmed, target) {
+        (Some(c), Some(t)) if c == t => Overwrite::Confirmed,
+        _ => Overwrite::Never,
+    }
+}
+
 /// Name suggestion from a picked file: the file name, without `.AppImage` for AppImages.
 pub fn name_from(p: &Path, ty: Type) -> String {
     let n = p
@@ -735,7 +743,29 @@ mod tests {
         let _ = manage(&Manage::Everything("/h/a.AppImage".into()), true);
         let cfg = super::super::config::Config::default();
         let found = vec![PathBuf::from("/h/Applications/x.AppImage")];
-        let _ = super::super::settings::view(&cfg, Some(&found));
-        let _ = super::super::settings::view(&cfg, Some(&[]));
+        let _ = super::super::settings::view(&cfg, Some(&found), Some("e"), true);
+        let _ = super::super::settings::view(&cfg, Some(&[]), None, false);
+    }
+
+    #[test]
+    fn overwrite_confirmation_is_bound_to_its_path() {
+        let a = Path::new("/h/Applications/A.AppImage");
+        let b = Path::new("/h/Other/A.AppImage");
+        assert_eq!(overwrite_for(Some(a), Some(a)), Overwrite::Confirmed);
+        assert_eq!(
+            overwrite_for(Some(a), Some(b)),
+            Overwrite::Never,
+            "folder changed"
+        );
+        assert_eq!(
+            overwrite_for(Some(a), None),
+            Overwrite::Never,
+            "now in place"
+        );
+        assert_eq!(
+            overwrite_for(None, Some(a)),
+            Overwrite::Never,
+            "nothing confirmed"
+        );
     }
 }

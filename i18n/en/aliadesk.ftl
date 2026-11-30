@@ -86,14 +86,19 @@ edit = Edit
 remove = Remove
 remove-title = Remove “{ $name }”?
 remove-body = The AliaDesk app menu entry and desktop shortcut are deleted. The target itself stays unchanged.
-remove-appimage-body = AppImage file: { $path }
+remove-appimage-body =
+    This affects all AliaDesk entries that point to this AppImage file: { $path }
+    “Remove app menu entry only” deletes their app menu entries. “Remove everything” also deletes their desktop shortcuts and the file, if it lies in the AppImage folder.
 remove-menu-only = Remove app menu entry only
 remove-everything = Remove everything
 remove-everything-title = Remove everything?
-remove-everything-body = App menu entry, desktop shortcut and this file are deleted: { $path }
+remove-everything-body =
+    All AliaDesk entries (app menu and desktop) that point to this file are deleted: { $path }
+    The file itself is only deleted if it lies in the AppImage folder. Otherwise it is kept.
 kept-file = File was kept: { $path }
 appimage-dir = AppImage folder
 appimage-dir-default = ~/Applications (default)
+appimage-dir-refused = This folder cannot be the AppImage folder. Please choose neither / nor your home folder itself.
 show-hidden = Show hidden apps
 scan = Search AppImages in folder
 scan-empty = No new AppImages found.

@@ -86,14 +86,19 @@ edit = Bearbeiten
 remove = Entfernen
 remove-title = „{ $name }“ entfernen?
 remove-body = Der App-Menü-Eintrag und die Desktop-Verknüpfung von AliaDesk werden gelöscht. Das Ziel selbst bleibt unverändert.
-remove-appimage-body = AppImage-Datei: { $path }
+remove-appimage-body =
+    Betroffen sind alle AliaDesk-Einträge, die auf diese AppImage-Datei zeigen: { $path }
+    „Nur App-Menü-Eintrag entfernen“ löscht ihre App-Menü-Einträge. „Alles entfernen“ löscht auch ihre Desktop-Verknüpfungen und die Datei, sofern sie im AppImage-Ordner liegt.
 remove-menu-only = Nur App-Menü-Eintrag entfernen
 remove-everything = Alles entfernen
 remove-everything-title = Alles entfernen?
-remove-everything-body = App-Menü-Eintrag, Desktop-Verknüpfung und diese Datei werden gelöscht: { $path }
+remove-everything-body =
+    Alle AliaDesk-Einträge (App-Menü und Desktop), die auf diese Datei zeigen, werden gelöscht: { $path }
+    Die Datei selbst wird nur gelöscht, wenn sie im AppImage-Ordner liegt. Sonst bleibt sie erhalten.
 kept-file = Datei wurde behalten: { $path }
 appimage-dir = AppImage-Ordner
 appimage-dir-default = ~/Applications (Standard)
+appimage-dir-refused = Dieser Ordner geht nicht als AppImage-Ordner. Bitte weder / noch den persönlichen Ordner selbst wählen.
 show-hidden = Versteckte Apps anzeigen
 scan = AppImages im Ordner suchen
 scan-empty = Keine neuen AppImages gefunden.

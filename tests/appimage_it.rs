@@ -326,3 +326,29 @@ fn confirmed_move_or_copy_onto_itself_keeps_the_file() {
         assert_eq!(fs::read(&src).unwrap(), fake(2), "{pl:?}");
     }
 }
+
+#[test]
+fn planned_target_matches_the_exists_path() {
+    let f = Fx::new();
+    let src = f.image("dl/My Tool.AppImage");
+    assert_eq!(
+        planned_target(&f.ai_dir(), &src, Placement::Copy),
+        None,
+        "no folder yet"
+    );
+    import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Copy)).unwrap();
+    let Err(CoreError::Exists(shown)) =
+        import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move))
+    else {
+        panic!("expected Exists");
+    };
+    for pl in [Placement::Move, Placement::Copy] {
+        assert_eq!(planned_target(&f.ai_dir(), &src, pl), Some(shown.clone()));
+    }
+    assert_eq!(planned_target(&f.ai_dir(), &src, Placement::InPlace), None);
+    let other = f.image("dl/Other.AppImage");
+    assert_ne!(
+        planned_target(&f.ai_dir(), &other, Placement::Copy),
+        Some(shown)
+    );
+}
