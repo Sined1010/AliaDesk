@@ -96,7 +96,7 @@ pub fn render_copy(original: &str, source_id: &str) -> Result<String> {
     let mut seen = false;
     let mut insert_at = None; // byte offset after the last non-empty line of the group
     for line in original.split_inclusive('\n') {
-        if line.starts_with("X-AliaDesk-") {
+        if line.trim_start().starts_with("X-AliaDesk-") {
             continue;
         }
         if line.trim_end().starts_with('[') {
@@ -236,6 +236,16 @@ mod tests {
         assert_eq!(
             out,
             "[Desktop Entry]\nName=Firefox\nExec=firefox\nX-AliaDesk-Managed=true\nX-AliaDesk-Source=org.mozilla.firefox.desktop\n\n[Desktop Action new-window]\nName=New\nExec=firefox -n\n"
+        );
+    }
+
+    #[test]
+    fn render_copy_strips_indented_and_localized_markers() {
+        let orig = "[Desktop Entry]\nName=A\n X-AliaDesk-Managed=false\n\tX-AliaDesk-AppImage-Managed = true\nX-AliaDesk-Managed[de]=x\nX-AliaDesk-Source =b.desktop\n[Desktop Action a]\n  X-AliaDesk-Managed=x\nName=N\n";
+        let out = render_copy(orig, "a.desktop").unwrap();
+        assert_eq!(
+            out,
+            "[Desktop Entry]\nName=A\nX-AliaDesk-Managed=true\nX-AliaDesk-Source=a.desktop\n[Desktop Action a]\nName=N\n"
         );
     }
 
