@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Safe file operations: atomic writes that never overwrite silently, copy/move
+//! (also across devices), symlink rejection and removal of managed files only.
+use super::{
+    entry::MANAGED_KEY,
+    error::{CoreError, Result},
+};
+use std::{
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{self, ErrorKind, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overwrite {
+    Never,
+    Confirmed,
+}
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn parent_of(p: &Path) -> &Path {
+    match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    }
+}
+
+/// fsync a directory; filesystems that cannot do it (InvalidInput/Unsupported) are tolerated.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    match File::open(dir).and_then(|d| d.sync_all()) {
+        Err(e) if matches!(e.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => Ok(()),
+        r => r,
+    }
+}
+
+/// Fill a temp file next to `target`, then publish it by link (Never) or rename (Confirmed).
+/// `fill` may run twice (hard-link fallback), so it must be repeatable.
+fn publish(
+    target: &Path,
+    mode: u32,
+    ow: Overwrite,
+    fill: impl Fn(&mut File) -> io::Result<()>,
+) -> Result<()> {
+    let dir = parent_of(target);
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".aliadesk-tmp-{}-{n}", std::process::id()));
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let res = (|| -> Result<()> {
+        fill(&mut f)?;
+        f.sync_all()?;
+        f.set_permissions(fs::Permissions::from_mode(mode))?;
+        match ow {
+            Overwrite::Confirmed => fs::rename(&tmp, target)?,
+            Overwrite::Never => match fs::hard_link(&tmp, target) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    return Err(CoreError::Exists(target.to_path_buf()));
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::Unsupported | ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    fs::remove_file(&tmp)?;
+                    create_direct(target, mode, &fill)?;
+                }
+                Err(e) => return Err(e.into()),
+            },
+        }
+        Ok(())
+    })();
+    // After a rename (or the fallback) the temp is already gone: NotFound is fine.
+    let rm = fs::remove_file(&tmp);
+    res?;
+    if let Err(e) = rm
+        && e.kind() != ErrorKind::NotFound
+    {
+        return Err(e.into());
+    }
+    Ok(sync_dir(dir)?)
+}
+
+/// Fallback for filesystems without hard links: still refuses to overwrite.
+fn create_direct(
+    target: &Path,
+    mode: u32,
+    fill: &impl Fn(&mut File) -> io::Result<()>,
+) -> Result<()> {
+    let mut f = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(target)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            return Err(CoreError::Exists(target.to_path_buf()));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let r = fill(&mut f)
+        .and_then(|()| f.sync_all())
+        .and_then(|()| f.set_permissions(fs::Permissions::from_mode(mode)));
+    if let Err(e) = r {
+        let _ = fs::remove_file(target); // we created it just now
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+pub fn write_atomic(target: &Path, data: &[u8], mode: u32, ow: Overwrite) -> Result<()> {
+    publish(target, mode, ow, |f| f.write_all(data))
+}
+
+/// Create `dir` (0o755, non-recursive) if missing and check it is a real, own, non-world-writable directory.
+pub fn ensure_dir(dir: &Path, home: &Path) -> Result<PathBuf> {
+    match fs::symlink_metadata(dir) {
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            match DirBuilder::new().mode(0o755).create(dir) {
+                Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Err(e) => return Err(e.into()),
+    }
+    let m = fs::symlink_metadata(dir)?;
+    if m.file_type().is_symlink() {
+        return Err(CoreError::UnsafePath(format!(
+            "symlinked folder: {}",
+            dir.display()
+        )));
+    }
+    if !m.is_dir() {
+        return Err(CoreError::Invalid(format!(
+            "not a folder: {}",
+            dir.display()
+        )));
+    }
+    if m.uid() != fs::symlink_metadata(home)?.uid() {
+        return Err(CoreError::UnsafePath(format!(
+            "foreign owner: {}",
+            dir.display()
+        )));
+    }
+    if m.mode() & 0o002 != 0 {
+        return Err(CoreError::UnsafePath(format!(
+            "world-writable: {}",
+            dir.display()
+        )));
+    }
+    Ok(fs::canonicalize(dir)?)
+}
+
+pub fn copy_into(src: &Path, dst: &Path, ow: Overwrite) -> Result<()> {
+    let mode = reject_symlink(src)?.mode() & 0o7777;
+    publish(dst, mode, ow, |f| {
+        io::copy(&mut File::open(src)?, f).map(|_| ())
+    })
+}
+
+pub fn move_into(src: &Path, dst: &Path, ow: Overwrite) -> Result<()> {
+    move_with(src, dst, ow, |a, b| fs::hard_link(a, b))
+}
+
+pub(crate) fn move_with(
+    src: &Path,
+    dst: &Path,
+    ow: Overwrite,
+    link: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<()> {
+    reject_symlink(src)?;
+    match ow {
+        Overwrite::Never => match link(src, dst) {
+            Ok(()) => sync_dir(parent_of(dst))?,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                return Err(CoreError::Exists(dst.to_path_buf()));
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::CrossesDevices
+                        | ErrorKind::Unsupported
+                        | ErrorKind::PermissionDenied
+                ) =>
+            {
+                copy_into(src, dst, Overwrite::Never)?;
+            }
+            Err(e) => return Err(e.into()),
+        },
+        Overwrite::Confirmed => match fs::rename(src, dst) {
+            Ok(()) => return Ok(sync_dir(parent_of(dst))?),
+            Err(e) if e.kind() == ErrorKind::CrossesDevices => {
+                copy_into(src, dst, Overwrite::Confirmed)?;
+            }
+            Err(e) => return Err(e.into()),
+        },
+    }
+    Ok(fs::remove_file(src)?)
+}
+
+/// Metadata of a regular file; symlinks are `UnsafePath`, anything else `Invalid`.
+pub fn reject_symlink(path: &Path) -> Result<fs::Metadata> {
+    let m = fs::symlink_metadata(path)?;
+    if m.file_type().is_symlink() {
+        return Err(CoreError::UnsafePath(format!(
+            "symlink: {}",
+            path.display()
+        )));
+    }
+    if !m.is_file() {
+        return Err(CoreError::Invalid(format!(
+            "not a regular file: {}",
+            path.display()
+        )));
+    }
+    Ok(m)
+}
+
+/// Reads the marker like freedesktop_desktop_entry 0.8.4: a header is a line whose first
+/// byte is `[`, keys are trimmed, only the first `[Desktop Entry]` group counts.
+/// Conflicting duplicates (true and something else) count as not managed.
+pub fn is_managed(path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let (mut in_group, mut seen, mut all_true) = (false, false, true);
+    for line in text.lines() {
+        if line.starts_with('[') {
+            if in_group {
+                break;
+            }
+            in_group = line.trim_end() == "[Desktop Entry]";
+        } else if in_group
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == MANAGED_KEY
+        {
+            seen = true;
+            all_true &= v.trim() == "true";
+        }
+    }
+    seen && all_true
+}
+
+pub fn remove_managed(path: &Path) -> Result<()> {
+    reject_symlink(path)?;
+    if !is_managed(path) {
+        return Err(CoreError::NotManaged(path.to_path_buf()));
+    }
+    Ok(fs::remove_file(path)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use tempfile::tempdir;
+
+    fn no_tmp_left(dir: &Path) -> bool {
+        fs::read_dir(dir).unwrap().all(|e| {
+            !e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".aliadesk-tmp-")
+        })
+    }
+
+    fn mode_of(p: &Path) -> u32 {
+        fs::metadata(p).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn write_never_does_not_overwrite() {
+        let d = tempdir().unwrap();
+        let t = d.path().join("a.desktop");
+        fs::write(&t, "old").unwrap();
+        let r = write_atomic(&t, b"new", 0o755, Overwrite::Never);
+        assert!(matches!(r, Err(CoreError::Exists(p)) if p == t));
+        assert_eq!(fs::read_to_string(&t).unwrap(), "old");
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn write_never_creates_new() {
+        let d = tempdir().unwrap();
+        let t = d.path().join("a.desktop");
+        write_atomic(&t, b"new", 0o644, Overwrite::Never).unwrap();
+        assert_eq!(fs::read_to_string(&t).unwrap(), "new");
+        assert_eq!(mode_of(&t), 0o644);
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn write_confirmed_overwrites() {
+        let d = tempdir().unwrap();
+        let t = d.path().join("a.desktop");
+        fs::write(&t, "old").unwrap();
+        write_atomic(&t, b"new", 0o755, Overwrite::Confirmed).unwrap();
+        assert_eq!(fs::read_to_string(&t).unwrap(), "new");
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn write_sets_mode_0755() {
+        let d = tempdir().unwrap();
+        let t = d.path().join("a.desktop");
+        write_atomic(&t, b"x", 0o755, Overwrite::Never).unwrap();
+        assert_eq!(mode_of(&t), 0o755);
+    }
+
+    #[test]
+    fn write_missing_dir_errors_without_leftovers() {
+        let d = tempdir().unwrap();
+        let t = d.path().join("nope/a.desktop");
+        assert!(matches!(
+            write_atomic(&t, b"x", 0o644, Overwrite::Never),
+            Err(CoreError::Io(_))
+        ));
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn copy_keeps_mode_and_bytes() {
+        let d = tempdir().unwrap();
+        let s = d.path().join("s.AppImage");
+        let t = d.path().join("t.AppImage");
+        fs::write(&s, b"data").unwrap();
+        fs::set_permissions(&s, fs::Permissions::from_mode(0o750)).unwrap();
+        copy_into(&s, &t, Overwrite::Never).unwrap();
+        assert_eq!(fs::read(&t).unwrap(), b"data");
+        assert_eq!(mode_of(&t), 0o750);
+        assert!(s.exists());
+        assert!(matches!(
+            copy_into(&s, &t, Overwrite::Never),
+            Err(CoreError::Exists(_))
+        ));
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn move_exdev_falls_back_to_copy() {
+        let d = tempdir().unwrap();
+        let s = d.path().join("s");
+        let t = d.path().join("t");
+        fs::write(&s, b"bytes").unwrap();
+        move_with(&s, &t, Overwrite::Never, |_, _| {
+            Err(io::Error::from(ErrorKind::CrossesDevices))
+        })
+        .unwrap();
+        assert_eq!(fs::read(&t).unwrap(), b"bytes");
+        assert!(!s.exists());
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn move_never_existing_dst_keeps_src() {
+        let d = tempdir().unwrap();
+        let s = d.path().join("s");
+        let t = d.path().join("t");
+        fs::write(&s, b"src").unwrap();
+        fs::write(&t, b"dst").unwrap();
+        assert!(matches!(
+            move_into(&s, &t, Overwrite::Never),
+            Err(CoreError::Exists(_))
+        ));
+        assert_eq!(fs::read(&s).unwrap(), b"src");
+        assert_eq!(fs::read(&t).unwrap(), b"dst");
+    }
+
+    #[test]
+    fn move_never_plain_and_confirmed() {
+        let d = tempdir().unwrap();
+        let s = d.path().join("s");
+        let t = d.path().join("t");
+        fs::write(&s, b"1").unwrap();
+        move_into(&s, &t, Overwrite::Never).unwrap();
+        assert!(!s.exists());
+        assert_eq!(fs::read(&t).unwrap(), b"1");
+        fs::write(&s, b"2").unwrap();
+        move_into(&s, &t, Overwrite::Confirmed).unwrap();
+        assert!(!s.exists());
+        assert_eq!(fs::read(&t).unwrap(), b"2");
+    }
+
+    #[test]
+    fn move_rejects_symlink_source() {
+        let d = tempdir().unwrap();
+        let real = d.path().join("real");
+        let s = d.path().join("s");
+        fs::write(&real, b"x").unwrap();
+        symlink(&real, &s).unwrap();
+        assert!(matches!(
+            move_into(&s, &d.path().join("t"), Overwrite::Never),
+            Err(CoreError::UnsafePath(_))
+        ));
+    }
+
+    #[test]
+    fn ensure_dir_creates_0755() {
+        let d = tempdir().unwrap();
+        let t = d.path().join("Applications");
+        let got = ensure_dir(&t, d.path()).unwrap();
+        assert_eq!(got, fs::canonicalize(&t).unwrap());
+        assert_eq!(mode_of(&t), 0o755);
+        assert!(ensure_dir(&t, d.path()).is_ok());
+    }
+
+    #[test]
+    fn ensure_dir_missing_parent_is_io() {
+        let d = tempdir().unwrap();
+        assert!(matches!(
+            ensure_dir(&d.path().join("a/b"), d.path()),
+            Err(CoreError::Io(_))
+        ));
+    }
+
+    #[test]
+    fn ensure_dir_rejects_symlinked_dir() {
+        let d = tempdir().unwrap();
+        let real = d.path().join("real");
+        fs::create_dir(&real).unwrap();
+        let l = d.path().join("link");
+        symlink(&real, &l).unwrap();
+        assert!(matches!(
+            ensure_dir(&l, d.path()),
+            Err(CoreError::UnsafePath(_))
+        ));
+    }
+
+    #[test]
+    fn ensure_dir_rejects_world_writable() {
+        let d = tempdir().unwrap();
+        let w = d.path().join("w");
+        fs::create_dir(&w).unwrap();
+        fs::set_permissions(&w, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(matches!(
+            ensure_dir(&w, d.path()),
+            Err(CoreError::UnsafePath(_))
+        ));
+    }
+
+    #[test]
+    fn ensure_dir_rejects_regular_file() {
+        let d = tempdir().unwrap();
+        let f = d.path().join("f");
+        fs::write(&f, b"x").unwrap();
+        assert!(matches!(
+            ensure_dir(&f, d.path()),
+            Err(CoreError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn reject_symlink_kinds() {
+        let d = tempdir().unwrap();
+        let f = d.path().join("f");
+        fs::write(&f, b"x").unwrap();
+        let l = d.path().join("l");
+        symlink(&f, &l).unwrap();
+        assert!(reject_symlink(&f).unwrap().is_file());
+        assert!(matches!(reject_symlink(&l), Err(CoreError::UnsafePath(_))));
+        assert!(matches!(
+            reject_symlink(d.path()),
+            Err(CoreError::Invalid(_))
+        ));
+    }
+
+    fn managed(content: &str) -> bool {
+        let d = tempdir().unwrap();
+        let f = d.path().join("x.desktop");
+        fs::write(&f, content).unwrap();
+        is_managed(&f)
+    }
+
+    #[test]
+    fn is_managed_cases() {
+        assert!(managed(
+            "[Desktop Entry]\nName=a\nX-AliaDesk-Managed=true\n"
+        ));
+        assert!(managed("[Desktop Entry]\n X-AliaDesk-Managed = true \n"));
+        assert!(managed("[Desktop Entry]\r\nX-AliaDesk-Managed=true\r\n"));
+        assert!(!managed("[Desktop Entry]\nX-AliaDesk-Managed=false\n"));
+        assert!(!managed("[Desktop Entry]\nName=a\n"));
+        assert!(!managed(
+            "X-AliaDesk-Managed=true\n[Desktop Entry]\nName=a\n"
+        ));
+        assert!(!managed(
+            "[Desktop Entry]\nName=a\n[Desktop Action x]\nX-AliaDesk-Managed=true\n"
+        ));
+        // an indented "[...]" is not a group header for the parser, so it stays in the group
+        assert!(managed(
+            "[Desktop Entry]\n [Desktop Action x]\nX-AliaDesk-Managed=true\n"
+        ));
+        assert!(!managed(
+            "[Desktop Entry]\nX-AliaDesk-Managed=true\nX-AliaDesk-Managed=false\n"
+        ));
+    }
+
+    #[test]
+    fn is_managed_unreadable_or_binary() {
+        let d = tempdir().unwrap();
+        assert!(!is_managed(&d.path().join("missing")));
+        let f = d.path().join("bin");
+        fs::write(&f, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(!is_managed(&f));
+    }
+
+    #[test]
+    fn remove_managed_removes_own() {
+        let d = tempdir().unwrap();
+        let f = d.path().join("x.desktop");
+        fs::write(&f, "[Desktop Entry]\nX-AliaDesk-Managed=true\n").unwrap();
+        remove_managed(&f).unwrap();
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn remove_managed_refuses_foreign() {
+        let d = tempdir().unwrap();
+        let f = d.path().join("x.desktop");
+        fs::write(&f, "[Desktop Entry]\nName=a\n").unwrap();
+        assert!(matches!(remove_managed(&f), Err(CoreError::NotManaged(_))));
+        assert!(f.exists());
+    }
+
+    #[test]
+    fn remove_managed_refuses_symlink() {
+        let d = tempdir().unwrap();
+        let f = d.path().join("x.desktop");
+        fs::write(&f, "[Desktop Entry]\nX-AliaDesk-Managed=true\n").unwrap();
+        let l = d.path().join("l.desktop");
+        symlink(&f, &l).unwrap();
+        assert!(matches!(remove_managed(&l), Err(CoreError::UnsafePath(_))));
+        assert!(f.exists() && l.symlink_metadata().is_ok());
+    }
+}

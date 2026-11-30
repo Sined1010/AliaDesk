@@ -2,6 +2,7 @@
 pub mod entry;
 pub mod error;
 pub mod escape;
+pub mod fsops;
 pub mod generator;
 pub mod icons;
 pub mod paths;
