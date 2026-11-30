@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
+
+fn main() -> cosmic::iced::Result {
+    aliadesk::ui::run()
+}
