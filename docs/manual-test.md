@@ -1,0 +1,63 @@
+# Manueller Test auf dem echten COSMIC-Desktop
+
+Dieser Durchlauf prüft, was die automatischen Tests nicht können: Fenster, Klicks, Dateiauswahl über das Portal sowie Desktop und App-Menü in COSMIC.
+
+**Vorbereitung**
+- Eine echte AppImage nach `~/Downloads/Foo.AppImage` legen und mit `chmod -x` nicht ausführbar machen, damit Schritt 3 etwas zeigt.
+- Im Projektordner `cargo run` starten.
+- Damit Desktop-Verknüpfungen sichtbar sind, muss in COSMIC der Inhalt des Schreibtischordners auf dem Desktop eingeblendet sein. Das geht über das Rechtsklick-Menü auf dem Desktop unter den Desktop-Ansichtsoptionen.
+
+## AppImage
+
+1. Oben auf **„+ Neu / AppImage“** klicken. Als Art steht **AppImage** da, „Desktop-Verknüpfung“ und „COSMIC-App-Menü“ sind angehakt.
+2. **„Datei wählen …“** klicken und die AppImage im Portal auswählen. Unter „Ziel“ erscheint der Pfad, als Name der Dateiname ohne `.AppImage`.
+3. Weil die Datei nicht ausführbar ist, erscheint **„Ausführbar machen“**. Bei einer ausführbaren Datei fehlt das Häkchen.
+4. Speicherort **„In den AppImage-Ordner kopieren“** und Kategorie z. B. **Entwicklung** wählen, dann **Speichern**. Der Eintrag erscheint mit AppImage-Badge, eingeschaltetem Desktop-Schalter, Stift und Mülleimer.
+5. Diese Dateien gibt es jetzt:
+   - `~/Applications/Foo.AppImage` mit Rechten 755
+   - `~/.local/share/applications/aliadesk-foo.desktop`
+   - `~/Schreibtisch/aliadesk-foo.desktop`
+
+   Im App-Menü steht die App unter Entwicklung.
+6. **Entfernen (a):** Mülleimer klicken. Der Dialog zeigt den Pfad der AppImage-Datei. **„Nur App-Menü-Eintrag entfernen“** wählen. Der Menüeintrag ist weg, Desktop-Verknüpfung und Datei bleiben.
+7. Mülleimer auf der jetzt reinen Desktop-Zeile klicken. Option (a) wird nicht mehr angeboten.
+8. **Entfernen (b):** **„Alles entfernen“** wählen. Die Rückfrage zeigt den **genauen Pfad**. Bestätigen. Verknüpfung und `~/Applications/Foo.AppImage` sind weg.
+9. **(b) mit Datei außerhalb des Ordners:** Erneut importieren, diesmal mit **„Am Ort lassen“**. Dann „Alles entfernen“ und bestätigen. Die Einträge sind weg, eine Meldung zeigt „Datei wurde behalten: <dein Home>/Downloads/Foo.AppImage“ mit vollem Pfad, und die Datei ist noch da.
+10. **Überschreiben:** Zweimal mit „kopieren“ importieren. Beim zweiten Mal kommt **„Datei überschreiben?“** mit dem genauen Pfad.
+    - „Abbrechen“ bringt dich zurück ins Formular.
+    - „Speichern“ und danach „Überschreiben“ legt einen zweiten Eintrag `aliadesk-foo-2` an.
+
+    Beide Einträge zeigen auf dieselbe Datei. Entfernen wirkt pro Datei, trifft also beide.
+11. **Verschieben:** `~/Downloads/Bar.AppImage` mit **„In den AppImage-Ordner verschieben“** importieren. Danach liegt die Datei in `~/Applications` und nicht mehr in Downloads. Anschließend mit (b) entfernen.
+12. **Kategorie ändern:** Eine AppImage mit Menü importieren (Kategorie Entwicklung), dann auf den Stift klicken und **Grafik** wählen. Speichern. In der `.desktop`-Datei steht jetzt `Categories=Graphics;`, und im Menü wandert die App zu Grafik. Danach mit (b) entfernen.
+
+## Programme, Dateien, Links
+
+13. **Skript mit Terminal:** „+ Neu“ → **Programm oder Skript**, ein ausführbares Skript wählen, **„Im Terminal ausführen“** anhaken und speichern. Ein Doppelklick auf dem Desktop startet das Skript im COSMIC-Terminal.
+14. **Skript ohne Ausführungsrecht:** Ein Skript nach `chmod -x` wählen. Es erscheinen **„Ausführbar machen“** (nicht angehakt) und ein Hinweis, dass die Verknüpfung sonst nicht startet. Anhaken und speichern. Danach hat das Skript die Rechte 755 und startet per Doppelklick.
+15. **Programm im Menü:** Ein Skript wählen und **„COSMIC-App-Menü“** anhaken. Es erscheint die Kategorie-Auswahl, z. B. Zubehör. Nach dem Speichern steht der Eintrag im App-Menü.
+16. **Datei oder Ordner:** „+ Neu“ → **Datei oder Ordner** und einen Ordner wählen, z. B. `~/Dokumente`. Es gibt kein Menü-Häkchen. Ein Doppelklick auf dem Desktop öffnet den Ordner. Danach dasselbe mit einer PDF: Sie öffnet sich im PDF-Betrachter.
+17. **Web-Link:**
+    - Bei `ftp://x` erscheint der Hinweis „Erlaubt sind nur http:// und https:// …“, und Speichern bleibt grau.
+    - Bei `https://example.org` verschwindet der Hinweis. Speichern, und das Desktop-Symbol öffnet den Browser.
+18. **Desktop-Schalter bei reinen Desktop-Einträgen:** Beim Web-Link den Schalter „Auf Desktop“ ausschalten. Es kommt **zuerst eine Rückfrage**, es wird nicht sofort gelöscht.
+19. **Bearbeiten:**
+    - Stift beim Skript klicken. Das Formular ist ausgefüllt. Namen ändern, ein `.png`-Symbol wählen und speichern. Liste und Desktop zeigen beides neu an.
+    - Dann die `.png` umbenennen und erneut auf den Stift klicken. Die Warnung „Dieses Symbol kann nicht angezeigt werden …“ erscheint.
+20. **Entfernen ohne AppImage:** Mülleimer beim Web-Link klicken. Die Rückfrage sagt, dass das Ziel unverändert bleibt. Nach „Entfernen“ ist das Desktop-Symbol weg.
+
+## Installierte Apps und Einstellungen
+
+21. **Installierte App:** Bei z. B. Firefox den Schalter „Auf Desktop“ einschalten. Auf dem Schreibtisch erscheint eine Kopie mit dem Namen der App. Ausschalten, und die Kopie ist weg. Das Original in `/usr/share/applications` bleibt unberührt.
+22. **Suche und Filter:**
+    - Tippen filtert sofort nach Name und Beschreibung.
+    - Die Filter Alle, Auf dem Desktop, System, Flatpak, Snap, AppImage und Eigene funktionieren.
+    - Der gewählte Filter bleibt nach einem Neustart erhalten.
+23. **Einstellungen** über das Menüsymbol oben rechts:
+    - Der AppImage-Ordner zeigt „~/Applications (Standard)“. Einen anderen Ordner wählen: Er bleibt nach einem Neustart erhalten.
+    - Wählst du `/`, `/home` oder deinen Home-Ordner, erscheint eine Warnung, und der Ordner wird nicht übernommen.
+    - **„Standard wiederherstellen“** setzt den Ordner wieder auf `~/Applications`.
+    - **„Versteckte Apps anzeigen“** blendet Apps mit dem Hinweis „versteckt“ ein und bleibt nach einem Neustart erhalten.
+    - Eine noch nicht eingebundene AppImage in den Ordner legen und **„AppImages im Ordner suchen“** klicken. Sie wird aufgelistet. **„Integrieren“** öffnet das Formular mit „Am Ort lassen“.
+
+**Am Ende** alle Testeinträge mit AliaDesk entfernen und prüfen, dass in `~/Schreibtisch` und `~/.local/share/applications` keine `aliadesk-*`-Dateien übrig sind.
