@@ -3,6 +3,7 @@
 mod app;
 pub mod config;
 pub mod i18n;
+mod list;
 
 /// Starts the window and runs the event loop.
 pub fn run() -> cosmic::iced::Result {

@@ -16,7 +16,6 @@ freedesktop-icons = { package = "cosmic-freedesktop-icons", git = "https://githu
 dirs = "=7.0.0"
 ashpd = { version = "=0.14.3", default-features = false, features = ["tokio"] }
 thiserror = "=2.0.21"
-anyhow = "=1.0.105"
 
 [dependencies.libcosmic]
 git = "https://github.com/pop-os/libcosmic.git"
@@ -26,7 +25,3 @@ features = ["winit", "wayland", "tokio", "a11y", "dbus-config", "multi-window", 
 
 [dev-dependencies]
 tempfile = "=3.27.0"
-
-# Core deps are declared up front so Cargo.lock settles once; they are used by later tasks.
-[lints.cargo]
-unused_dependencies = "allow"

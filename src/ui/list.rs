@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Row model of the app list and the view of one row.
+
+use super::app::Message;
+use crate::core::entry::{AppEntry, Format};
+use crate::core::integration::{Location, Managed};
+use crate::fl;
+use cosmic::iced::{Alignment, Length};
+use cosmic::prelude::*;
+use cosmic::widget;
+
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub app: AppEntry,
+    /// Theme name or absolute file path, resolved once at load time.
+    pub icon: String,
+    /// Our own entry (no `X-AliaDesk-Source`).
+    pub own: bool,
+    /// Own entries only: the menu file the desktop copy is made from.
+    pub menu: Option<Managed>,
+    /// The desktop file of this row, if any; `Some` means "on the desktop".
+    pub desktop: Option<Managed>,
+}
+
+impl Row {
+    pub fn on_desktop(&self) -> bool {
+        self.desktop.is_some()
+    }
+}
+
+/// Scanned apps plus own desktop-only entries, sorted by name.
+pub fn build(
+    apps: Vec<AppEntry>,
+    managed: &[Managed],
+    icon: impl Fn(Option<&str>) -> String,
+) -> Vec<Row> {
+    let own_menu: Vec<&Managed> = managed
+        .iter()
+        .filter(|m| m.location == Location::Menu && m.source.is_none())
+        .collect();
+    let own_desk: Vec<&Managed> = managed
+        .iter()
+        .filter(|m| m.location == Location::Desktop && m.source.is_none())
+        .collect();
+
+    // Pair each own menu entry with its desktop copy: same file name first, then same target.
+    let mut pair: Vec<Option<usize>> = own_menu
+        .iter()
+        .map(|m| {
+            own_desk
+                .iter()
+                .position(|d| d.path.file_name() == m.path.file_name())
+        })
+        .collect();
+    for (i, m) in own_menu.iter().enumerate() {
+        if pair[i].is_some() || m.exec_target.is_none() {
+            continue;
+        }
+        pair[i] = (0..own_desk.len())
+            .find(|j| !pair.contains(&Some(*j)) && own_desk[*j].exec_target == m.exec_target);
+    }
+
+    let mut rows: Vec<Row> = apps
+        .into_iter()
+        .map(|app| {
+            let (own, menu, desktop) = match own_menu.iter().position(|m| m.path == app.path) {
+                Some(i) => (
+                    true,
+                    Some(own_menu[i].clone()),
+                    pair[i].map(|j| own_desk[j].clone()),
+                ),
+                None => (
+                    false,
+                    None,
+                    managed
+                        .iter()
+                        .find(|m| {
+                            m.location == Location::Desktop
+                                && m.source.as_deref() == Some(app.id.as_str())
+                        })
+                        .cloned(),
+                ),
+            };
+            Row {
+                icon: icon(app.icon.as_deref()),
+                app,
+                own,
+                menu,
+                desktop,
+            }
+        })
+        .collect();
+
+    for (j, d) in own_desk.iter().enumerate() {
+        if pair.contains(&Some(j)) {
+            continue;
+        }
+        let app = AppEntry {
+            id: d
+                .path
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            name: d.name.clone(),
+            comment: None,
+            icon: d.icon.clone(),
+            format: if d.appimage {
+                Format::AppImage
+            } else {
+                Format::User
+            },
+            hidden: false,
+            path: d.path.clone(),
+        };
+        rows.push(Row {
+            icon: icon(app.icon.as_deref()),
+            app,
+            own: true,
+            menu: None,
+            desktop: Some((*d).clone()),
+        });
+    }
+    rows.sort_by_cached_key(|r| r.app.name.to_lowercase());
+    rows
+}
+
+fn badge(format: Format) -> String {
+    match format {
+        Format::System => fl!("badge-system"),
+        Format::Flatpak => fl!("badge-flatpak"),
+        Format::Snap => fl!("badge-snap"),
+        Format::AppImage => fl!("badge-appimage"),
+        Format::User => fl!("badge-user"),
+    }
+}
+
+/// One list row; the toggle is inactive unless `enabled`.
+pub fn view(row: &Row, enabled: bool) -> Element<'_, Message> {
+    let icon = if row.icon.starts_with('/') {
+        widget::icon::from_path(row.icon.clone().into())
+    } else {
+        widget::icon::from_name(row.icon.as_str()).handle()
+    };
+    let mut text = widget::column::with_capacity(2).push(widget::text::body(&row.app.name));
+    if let Some(c) = &row.app.comment {
+        text = text.push(widget::text::caption(c));
+    }
+    let id = row.app.id.clone();
+    widget::row::with_capacity(5)
+        .push(widget::icon(icon).size(32))
+        .push(text.width(Length::Fill))
+        .push_maybe(
+            row.app
+                .hidden
+                .then(|| widget::text::caption(fl!("hint-hidden"))),
+        )
+        .push(widget::text::caption(badge(row.app.format)))
+        .push(
+            widget::toggler(row.on_desktop())
+                .label(fl!("toggle-desktop"))
+                .on_toggle_maybe(enabled.then_some(move |on| Message::Toggle(id.clone(), on))),
+        )
+        .spacing(cosmic::theme::spacing().space_s)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    const MENU: &str = "/h/.local/share/applications";
+    const DESK: &str = "/h/Desktop";
+
+    fn app(id: &str, path: &str) -> AppEntry {
+        AppEntry {
+            id: id.into(),
+            name: id.into(),
+            comment: None,
+            icon: None,
+            format: Format::System,
+            hidden: false,
+            path: path.into(),
+        }
+    }
+
+    fn m(path: &str, loc: Location, source: Option<&str>, target: Option<&str>) -> Managed {
+        Managed {
+            path: path.into(),
+            location: loc,
+            name: PathBuf::from(path)
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into(),
+            icon: None,
+            source: source.map(Into::into),
+            appimage: false,
+            exec_target: target.map(Into::into),
+        }
+    }
+
+    fn rows(apps: Vec<AppEntry>, managed: &[Managed]) -> Vec<Row> {
+        build(apps, managed, |i| i.unwrap_or("fallback").into())
+    }
+
+    #[test]
+    fn scanned_app_is_on_desktop_via_source() {
+        let managed = [m(
+            &format!("{DESK}/firefox.desktop"),
+            Location::Desktop,
+            Some("firefox.desktop"),
+            None,
+        )];
+        let r = rows(
+            vec![
+                app("firefox.desktop", "/usr/share/applications/firefox.desktop"),
+                app("gimp.desktop", "/usr/share/applications/gimp.desktop"),
+            ],
+            &managed,
+        );
+        assert_eq!(r.len(), 2);
+        assert!(r[0].on_desktop() && !r[0].own && r[0].menu.is_none());
+        assert!(!r[1].on_desktop() && !r[1].own);
+        assert_eq!(r[0].icon, "fallback");
+    }
+
+    #[test]
+    fn own_menu_entry_pairs_by_file_name_then_target() {
+        let a = format!("{MENU}/aliadesk-a.desktop");
+        let b = format!("{MENU}/aliadesk-b.desktop");
+        let c = format!("{MENU}/aliadesk-c.desktop");
+        let managed = [
+            m(&a, Location::Menu, None, Some("/opt/a")),
+            m(&b, Location::Menu, None, Some("/opt/b")),
+            m(&c, Location::Menu, None, None),
+            // same file name as a, but a different target: name wins
+            m(
+                &format!("{DESK}/aliadesk-a.desktop"),
+                Location::Desktop,
+                None,
+                Some("/x"),
+            ),
+            // other name, same target as b
+            m(
+                &format!("{DESK}/aliadesk-b-2.desktop"),
+                Location::Desktop,
+                None,
+                Some("/opt/b"),
+            ),
+            // no target on either side must not pair with c
+            m(
+                &format!("{DESK}/aliadesk-z.desktop"),
+                Location::Desktop,
+                None,
+                None,
+            ),
+        ];
+        let r = rows(
+            vec![
+                app("aliadesk-a.desktop", &a),
+                app("aliadesk-b.desktop", &b),
+                app("aliadesk-c.desktop", &c),
+            ],
+            &managed,
+        );
+        let by = |id: &str| r.iter().find(|r| r.app.id == id).unwrap();
+        let desk = |id: &str| by(id).desktop.as_ref().map(|d| d.path.clone());
+        assert!(by("aliadesk-a.desktop").own);
+        assert_eq!(
+            by("aliadesk-a.desktop").menu.as_ref().unwrap().path,
+            PathBuf::from(&a)
+        );
+        assert_eq!(
+            desk("aliadesk-a.desktop"),
+            Some(format!("{DESK}/aliadesk-a.desktop").into())
+        );
+        assert_eq!(
+            desk("aliadesk-b.desktop"),
+            Some(format!("{DESK}/aliadesk-b-2.desktop").into())
+        );
+        assert_eq!(desk("aliadesk-c.desktop"), None);
+        // z is desktop-only: an extra own row, the paired ones are not
+        assert_eq!(r.len(), 4);
+        let z = by("aliadesk-z.desktop");
+        assert!(z.own && z.on_desktop() && z.menu.is_none());
+        assert_eq!(z.app.format, Format::User);
+    }
+
+    #[test]
+    fn desktop_only_appimage_and_foreign_copies() {
+        let mut img = m(
+            &format!("{DESK}/aliadesk-tool.desktop"),
+            Location::Desktop,
+            None,
+            Some("/h/Applications/t.AppImage"),
+        );
+        img.appimage = true;
+        let copy = m(
+            &format!("{DESK}/gone.desktop"),
+            Location::Desktop,
+            Some("gone.desktop"),
+            None,
+        );
+        let r = rows(vec![], &[img, copy]);
+        // a copy of an app that is no longer installed gets no row
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].app.format, Format::AppImage);
+        assert_eq!(r[0].app.id, "aliadesk-tool.desktop");
+    }
+}
