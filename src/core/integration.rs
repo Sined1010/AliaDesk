@@ -4,7 +4,7 @@
 use super::{
     entry::{APPIMAGE_KEY, AppEntry, Kind, NewEntry, SOURCE_KEY},
     error::{CoreError, Result},
-    escape::{split_exec, unescape_value},
+    escape::split_exec_unescaped,
     fsops::{Overwrite, is_managed, reject_symlink, remove_managed, write_atomic},
     generator::{TERMINAL_WRAP, render, render_copy},
     icons::FALLBACK_ICON,
@@ -78,10 +78,9 @@ fn parse(path: &Path) -> Result<DesktopEntry> {
     Ok(de)
 }
 
-/// Unescaped value of an unlocalized key.
+/// Value of an unlocalized key; the parser already resolved the escapes.
 fn val(de: &DesktopEntry, key: &str) -> Option<String> {
-    let raw = de.desktop_entry(key)?;
-    Some(unescape_value(raw).unwrap_or_else(|_| raw.to_owned()))
+    de.desktop_entry(key).map(str::to_owned)
 }
 
 /// Exec argv without a leading terminal wrapper, plus whether it was there.
@@ -89,7 +88,7 @@ fn argv(de: &DesktopEntry) -> Result<(Vec<String>, bool)> {
     let raw = de
         .desktop_entry("Exec")
         .ok_or_else(|| CoreError::Invalid("no Exec".into()))?;
-    let mut v = split_exec(raw)?;
+    let mut v = split_exec_unescaped(raw)?;
     if let Some(w) = TERMINAL_WRAP
         && v.len() > w.len()
         && v.iter().zip(w).all(|(a, b)| a == b)

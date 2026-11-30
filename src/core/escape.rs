@@ -56,7 +56,8 @@ pub fn build_exec(program: &str, args: &[&str]) -> Result<String> {
     Ok(parts.join(" "))
 }
 
-pub(crate) fn unescape_value(raw: &str) -> Result<String> {
+#[cfg(test)] // the parser unescapes values; only tests feed raw file text
+fn unescape_value(raw: &str) -> Result<String> {
     let bad = || CoreError::Invalid("bad escape in value".into());
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
@@ -77,9 +78,14 @@ pub(crate) fn unescape_value(raw: &str) -> Result<String> {
     Ok(out)
 }
 
+#[cfg(test)]
 pub(crate) fn split_exec(raw_value: &str) -> Result<Vec<String>> {
+    split_exec_unescaped(&unescape_value(raw_value)?)
+}
+
+/// Splits an Exec value whose string-value escapes are already resolved (e.g. by the parser).
+pub(crate) fn split_exec_unescaped(value: &str) -> Result<Vec<String>> {
     let bad = |m: &str| CoreError::Invalid(m.to_string());
-    let value = unescape_value(raw_value)?;
     let mut args = Vec::new();
     let mut cur = String::new();
     let (mut in_arg, mut in_quote) = (false, false);

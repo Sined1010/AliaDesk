@@ -301,3 +301,32 @@ fn list_skips_symlinks_and_foreign() {
     .unwrap();
     assert_eq!(list_managed(&fx.dirs()).len(), 1);
 }
+
+#[test]
+fn load_roundtrips_special_chars() {
+    let fx = Fx::new();
+    let weird: PathBuf = "/tmp/x/Cost$5 \"q\" a\\b.AppImage".into();
+    let kinds = [
+        Kind::AppImage(weird.clone()),
+        Kind::Executable(weird.clone()),
+        Kind::Open(weird),
+    ];
+    for k in kinds {
+        let mut e = entry(k.clone());
+        e.name = "C:\\new".into();
+        e.comment = Some("a\\sb".into());
+        if !matches!(k, Kind::Open(_)) {
+            e.workdir = Some("/tmp/x/w\\n".into());
+        }
+        let v = create(&fx.dirs(), &e, false, true).unwrap();
+        let m = list_managed(&fx.dirs())
+            .into_iter()
+            .find(|m| m.path == v[0])
+            .unwrap();
+        assert_eq!(m.name, "C:\\new");
+        assert!(m.exec_target.is_some(), "{k:?}");
+        assert_eq!(load(&m).unwrap(), e, "{k:?}");
+        update(&m, &e).unwrap();
+        assert_eq!(load(&m).unwrap(), e, "{k:?} after update");
+    }
+}
