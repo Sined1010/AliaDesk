@@ -11,7 +11,7 @@ Dieser Durchlauf prüft, was die automatischen Tests nicht können: Fenster, Kli
 
 1. Oben auf **„+ Neu / AppImage“** klicken. Als Art steht **AppImage** da, „Desktop-Verknüpfung“ und „COSMIC-App-Menü“ sind angehakt.
 2. **„Datei wählen …“** klicken und die AppImage im Portal auswählen. Unter „Ziel“ erscheint der Pfad, als Name der Dateiname ohne `.AppImage`.
-3. Weil die Datei nicht ausführbar ist, erscheint **„Ausführbar machen“**. Bei einer ausführbaren Datei fehlt das Häkchen.
+3. Weil die Datei nicht ausführbar ist, erscheint **„Ausführbar machen“** (angehakt). Bei einer ausführbaren Datei fehlt das Häkchen.
 4. Speicherort **„In den AppImage-Ordner kopieren“** und Kategorie z. B. **Entwicklung** wählen, dann **Speichern**. Der Eintrag erscheint mit AppImage-Badge, eingeschaltetem Desktop-Schalter, Stift und Mülleimer.
 5. Diese Dateien gibt es jetzt:
    - `~/Applications/Foo.AppImage` mit Rechten 755
