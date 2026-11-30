@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! XDG directory model. Only `from_env` touches the environment.
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XdgDirs {
+    pub home: PathBuf,
+    pub data_home: PathBuf,
+    pub data_dirs: Vec<PathBuf>,
+    pub extra_app_dirs: Vec<PathBuf>,
+    pub desktop: Option<PathBuf>,
+}
+
+/// Absolute, non-empty path from an XDG variable; the spec calls anything else invalid.
+fn absolute_env(name: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var_os(name)?);
+    p.is_absolute().then_some(p)
+}
+
+impl XdgDirs {
+    pub fn from_env() -> Self {
+        // shortcut: an empty `home` (no home dir known) yields relative user dirs; callers must treat that as "no user dirs", upgrade if a headless mode is needed.
+        let home = dirs::home_dir().unwrap_or_default();
+        let data_home = absolute_env("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+        let data_dirs = match std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty()) {
+            Some(v) => std::env::split_paths(&v)
+                .filter(|p| p.is_absolute())
+                .collect(),
+            None => vec!["/usr/local/share".into(), "/usr/share".into()],
+        };
+        let extra_app_dirs = vec![
+            "/var/lib/flatpak/exports/share/applications".into(),
+            home.join(".local/share/flatpak/exports/share/applications"),
+            "/var/lib/snapd/desktop/applications".into(),
+        ];
+        Self {
+            desktop: dirs::desktop_dir(),
+            home,
+            data_home,
+            data_dirs,
+            extra_app_dirs,
+        }
+    }
+
+    /// Search order: user menu dir, system data dirs, extras; duplicates dropped.
+    pub fn app_dirs(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        let all = std::iter::once(self.menu_dir())
+            .chain(self.data_dirs.iter().map(|d| d.join("applications")))
+            .chain(self.extra_app_dirs.iter().cloned());
+        for d in all {
+            if !out.contains(&d) {
+                out.push(d);
+            }
+        }
+        out
+    }
+
+    pub fn menu_dir(&self) -> PathBuf {
+        self.data_home.join("applications")
+    }
+}
+
+/// Desktop file ID: path relative to `app_dir` with `/` replaced by `-`.
+pub fn desktop_file_id(app_dir: &Path, file: &Path) -> Option<String> {
+    let rel = file.strip_prefix(app_dir).ok()?.to_str()?;
+    Some(rel.replace('/', "-"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_dirs_order_and_dedup() {
+        let x = XdgDirs {
+            home: "/h".into(),
+            data_home: "/h/.local/share".into(),
+            data_dirs: vec![
+                "/usr/share".into(),
+                "/h/.local/share".into(),
+                "/usr/share".into(),
+            ],
+            extra_app_dirs: vec!["/usr/share/applications".into(), "/x/applications".into()],
+            desktop: None,
+        };
+        let want: Vec<PathBuf> = [
+            "/h/.local/share/applications",
+            "/usr/share/applications",
+            "/x/applications",
+        ]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+        assert_eq!(x.app_dirs(), want);
+        assert_eq!(x.menu_dir(), PathBuf::from("/h/.local/share/applications"));
+    }
+
+    #[test]
+    fn desktop_file_id_subdir() {
+        let d = Path::new("/usr/share/applications");
+        assert_eq!(
+            desktop_file_id(d, &d.join("kde/foo.desktop")).as_deref(),
+            Some("kde-foo.desktop")
+        );
+        assert_eq!(
+            desktop_file_id(d, &d.join("a.desktop")).as_deref(),
+            Some("a.desktop")
+        );
+        assert_eq!(desktop_file_id(d, Path::new("/other/a.desktop")), None);
+    }
+}
