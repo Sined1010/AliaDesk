@@ -4,6 +4,7 @@ use super::{
     entry::{Kind, NewEntry},
     error::{CoreError, Result},
     fsops::{Overwrite, copy_into, ensure_dir, move_into, reject_symlink},
+    generator,
     integration::{self, DesktopStatus, Location, Managed},
     paths::XdgDirs,
     sanitize::{appimage_file_name, ensure_inside},
@@ -67,21 +68,41 @@ pub fn import(
         return Err(CoreError::DesktopUnavailable);
     }
     // Everything that can fail cheaply is checked before the file is touched.
-    let target = match o.placement {
-        Placement::InPlace => src.to_path_buf(),
-        Placement::Move | Placement::Copy => {
-            let dir = ensure_dir(appimage_dir, &dirs.home)?;
+    let entry = |t: &Path| NewEntry {
+        kind: Kind::AppImage(t.to_path_buf()),
+        name: o.name.clone(),
+        comment: None,
+        icon: o.icon.clone(),
+        categories: o.categories.clone(),
+        terminal: false,
+        workdir: None,
+    };
+    let file_name = match o.placement {
+        Placement::InPlace => None,
+        _ => {
             let name = src
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| CoreError::Invalid("file name".into()))?;
-            let t = dir.join(appimage_file_name(name)?);
+            Some(appimage_file_name(name)?)
+        }
+    };
+    let provisional = match &file_name {
+        Some(n) => appimage_dir.join(n),
+        None => fs::canonicalize(src)?,
+    };
+    generator::render(&entry(&provisional))?;
+    let target = match file_name {
+        None => provisional,
+        Some(n) => {
+            let t = ensure_dir(appimage_dir, &dirs.home)?.join(n);
             if o.overwrite_appimage == Overwrite::Never && fs::symlink_metadata(&t).is_ok() {
                 return Err(CoreError::Exists(t));
             }
             t
         }
     };
+    let entry = entry(&target);
     match o.placement {
         Placement::InPlace => {}
         Placement::Move => move_into(src, &target, o.overwrite_appimage)?,
@@ -91,20 +112,7 @@ pub fn import(
         if o.make_executable {
             fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
         }
-        integration::create(
-            dirs,
-            &NewEntry {
-                kind: Kind::AppImage(target.clone()),
-                name: o.name.clone(),
-                comment: None,
-                icon: o.icon.clone(),
-                categories: o.categories.clone(),
-                terminal: false,
-                workdir: None,
-            },
-            o.desktop,
-            o.menu,
-        )
+        integration::create(dirs, &entry, o.desktop, o.menu)
     })();
     match created {
         Ok(entries) => Ok(Imported {

@@ -227,6 +227,7 @@ fn remove_everything_keeps_file_outside_dir() {
     let f = Fx::new();
     let src = f.image("dl/App.AppImage");
     import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::InPlace)).unwrap();
+    fs::create_dir_all(f.ai_dir()).unwrap();
     let out = remove(&f.dirs(), &f.ai_dir(), &src, RemoveScope::Everything).unwrap();
     assert_eq!(out.kept_file, Some(src.clone()));
     assert!(out.deleted_file.is_none());
@@ -237,8 +238,7 @@ fn remove_everything_keeps_file_outside_dir() {
 #[test]
 fn remove_everything_keeps_symlink() {
     let f = Fx::new();
-    let real = f.image("dl/real.AppImage");
-    fs::create_dir_all(f.ai_dir()).unwrap();
+    let real = f.image("home/Applications/real.AppImage");
     let link = f.ai_dir().join("L.AppImage");
     symlink(&real, &link).unwrap();
     // entries pointing at the symlink path (hand-built import via in-place is rejected)
@@ -275,9 +275,25 @@ fn import_precheck_fails_before_move() {
     fs::set_permissions(f.p("home/Desktop"), fs::Permissions::from_mode(0o555)).unwrap();
     let e = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move));
     fs::set_permissions(f.p("home/Desktop"), fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(e.is_err());
+    assert!(matches!(e, Err(CoreError::DesktopUnavailable)));
     assert!(src.exists());
-    assert!(!f.ai_dir().join("App.AppImage").exists());
+    assert!(!f.ai_dir().exists());
+}
+
+#[test]
+fn import_confirmed_overwrite_with_invalid_name_keeps_old_file() {
+    let f = Fx::new();
+    let src = f.image("dl/App.AppImage");
+    fs::create_dir_all(f.ai_dir()).unwrap();
+    let existing = f.ai_dir().join("App.AppImage");
+    fs::write(&existing, "old").unwrap();
+    let mut o = opts(Placement::Copy);
+    o.name = String::new();
+    o.overwrite_appimage = Overwrite::Confirmed;
+    let e = import(&f.dirs(), &f.ai_dir(), &src, &o).unwrap_err();
+    assert!(matches!(e, CoreError::Invalid(_)));
+    assert_eq!(fs::read_to_string(&existing).unwrap(), "old");
+    assert_eq!(fs::read(&src).unwrap(), fake(2));
 }
 
 #[test]
