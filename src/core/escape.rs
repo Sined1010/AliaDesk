@@ -42,11 +42,15 @@ pub fn build_exec(program: &str, args: &[&str]) -> Result<String> {
         && program
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c));
-    if program.contains('%') || !(bare || program.starts_with('/')) {
+    if program.contains(['%', '=']) || !(bare || program.starts_with('/')) {
         return Err(CoreError::UnsafePath(program.to_string()));
     }
     let mut parts = vec![quote_arg(program)?];
     for a in args {
+        // COSMIC's launcher drops empty args, which would shift argv.
+        if a.is_empty() {
+            return Err(CoreError::Invalid("empty argument".into()));
+        }
         parts.push(quote_arg(a)?);
     }
     Ok(parts.join(" "))
@@ -98,6 +102,7 @@ pub(crate) fn split_exec(raw_value: &str) -> Result<Vec<String>> {
                 Some(n @ ('"' | '`' | '$' | '\\')) => cur.push(n),
                 _ => return Err(bad("bad quote escape")),
             },
+            _ if !in_quote => return Err(bad("unquoted character")),
             '%' => match chars.next() {
                 Some('%') => {
                     cur.push('%');
@@ -197,6 +202,32 @@ mod tests {
     fn escape_value_whitespace_and_control() {
         assert_eq!(escape_value("a\n\t\r").unwrap(), "a\\n\\t\\r");
         assert!(matches!(escape_value("a\u{1}"), Err(CoreError::Invalid(_))));
+    }
+
+    #[test]
+    fn rejects_empty_arg() {
+        assert!(matches!(
+            build_exec("/a", &[""]),
+            Err(CoreError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_equals_in_program() {
+        assert!(matches!(
+            build_exec("/opt/a=b/app", &[]),
+            Err(CoreError::UnsafePath(_))
+        ));
+    }
+
+    #[test]
+    fn split_exec_rejects_unquoted_token() {
+        for raw in ["a \"b\"", "\"a\"\tb", "'a'"] {
+            assert!(
+                matches!(split_exec(raw), Err(CoreError::Invalid(_))),
+                "{raw:?}"
+            );
+        }
     }
 
     #[test]
