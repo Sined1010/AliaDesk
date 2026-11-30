@@ -16,7 +16,8 @@ AliaDesk is built to work strictly offline.
 
 - Three settings in cosmic-config, under `~/.config/cosmic/io.github.sined1010.AliaDesk/`: `appimage_dir`, `show_hidden`, `filter`.
 - AppImage files: copied or moved into your AppImage folder and made executable only if you choose that; removal deletes only what you confirm (and only inside the AppImage folder).
-- `.desktop` files, only where you ask for them (your desktop folder, `~/.local/share/applications`, the AppImage folder you chose).
+- `.desktop` files, only where you ask for them: your desktop folder and `~/.local/share/applications`. Only AppImage files go into the AppImage folder you chose.
+- Short-lived hidden helper files in the folders AliaDesk writes to: `.aliadesk-probe-<pid>` (checks that the desktop folder is writable) and `.aliadesk-tmp-*` (a file being written, renamed or linked into place). Both are removed right away.
 
 ## Check it yourself
 

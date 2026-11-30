@@ -17,6 +17,8 @@ sha256sum -c SHA256SUMS
 sudo apt install ./aliadesk_*.deb
 ```
 
+Desktop shortcuts only show up if COSMIC displays the content of the desktop folder: in the desktop view options of COSMIC Files, under "Show on Desktop", switch on "Desktop folder content" (German: „Auf Desktop anzeigen“ → „Inhalt des Desktop-Ordners“).
+
 ## Build from source
 
 ```sh
