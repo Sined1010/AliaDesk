@@ -5,6 +5,7 @@ use super::{
     entry::MANAGED_KEY,
     error::{CoreError, Result},
 };
+use freedesktop_desktop_entry::DesktopEntry;
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, ErrorKind, Write},
@@ -126,8 +127,9 @@ pub fn ensure_dir(dir: &Path, home: &Path) -> Result<PathBuf> {
         Ok(_) => {}
         Err(e) if e.kind() == ErrorKind::NotFound => {
             match DirBuilder::new().mode(0o755).create(dir) {
+                Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?,
                 Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e.into()),
-                _ => {}
+                Err(_) => {}
             }
         }
         Err(e) => return Err(e.into()),
@@ -145,7 +147,7 @@ pub fn ensure_dir(dir: &Path, home: &Path) -> Result<PathBuf> {
             dir.display()
         )));
     }
-    if m.uid() != fs::symlink_metadata(home)?.uid() {
+    if m.uid() != fs::metadata(home)?.uid() {
         return Err(CoreError::UnsafePath(format!(
             "foreign owner: {}",
             dir.display()
@@ -225,29 +227,13 @@ pub fn reject_symlink(path: &Path) -> Result<fs::Metadata> {
     Ok(m)
 }
 
-/// Reads the marker like freedesktop_desktop_entry 0.8.4: a header is a line whose first
-/// byte is `[`, keys are trimmed, only the first `[Desktop Entry]` group counts.
-/// Conflicting duplicates (true and something else) count as not managed.
+/// Reads the marker with the same parser COSMIC uses, so both always agree.
 pub fn is_managed(path: &Path) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return false;
     };
-    let (mut in_group, mut seen, mut all_true) = (false, false, true);
-    for line in text.lines() {
-        if line.starts_with('[') {
-            if in_group {
-                break;
-            }
-            in_group = line.trim_end() == "[Desktop Entry]";
-        } else if in_group
-            && let Some((k, v)) = line.split_once('=')
-            && k.trim() == MANAGED_KEY
-        {
-            seen = true;
-            all_true &= v.trim() == "true";
-        }
-    }
-    seen && all_true
+    DesktopEntry::from_str(path, &text, None::<&[&str]>)
+        .is_ok_and(|e| e.desktop_entry(MANAGED_KEY) == Some("true"))
 }
 
 pub fn remove_managed(path: &Path) -> Result<()> {
@@ -485,9 +471,10 @@ mod tests {
         assert!(managed(
             "[Desktop Entry]\nName=a\nX-AliaDesk-Managed=true\n"
         ));
-        assert!(managed("[Desktop Entry]\n X-AliaDesk-Managed = true \n"));
+        assert!(managed("[Desktop Entry]\n X-AliaDesk-Managed = true\n"));
         assert!(managed("[Desktop Entry]\r\nX-AliaDesk-Managed=true\r\n"));
         assert!(!managed("[Desktop Entry]\nX-AliaDesk-Managed=false\n"));
+        assert!(!managed("[Desktop Entry]\nX-AliaDesk-Managed=true \n"));
         assert!(!managed("[Desktop Entry]\nName=a\n"));
         assert!(!managed(
             "X-AliaDesk-Managed=true\n[Desktop Entry]\nName=a\n"
@@ -495,12 +482,13 @@ mod tests {
         assert!(!managed(
             "[Desktop Entry]\nName=a\n[Desktop Action x]\nX-AliaDesk-Managed=true\n"
         ));
-        // an indented "[...]" is not a group header for the parser, so it stays in the group
-        assert!(managed(
-            "[Desktop Entry]\n [Desktop Action x]\nX-AliaDesk-Managed=true\n"
-        ));
+        // duplicate groups merge last-wins in the parser
         assert!(!managed(
-            "[Desktop Entry]\nX-AliaDesk-Managed=true\nX-AliaDesk-Managed=false\n"
+            "[Desktop Entry]\nX-AliaDesk-Managed=true\n[Desktop Entry]\nX-AliaDesk-Managed=false\n"
+        ));
+        // the parser rejects an indented "[...]" line, so the file is not managed
+        assert!(!managed(
+            "[Desktop Entry]\n [Desktop Action x]\nX-AliaDesk-Managed=true\n"
         ));
     }
 
@@ -540,5 +528,38 @@ mod tests {
         symlink(&f, &l).unwrap();
         assert!(matches!(remove_managed(&l), Err(CoreError::UnsafePath(_))));
         assert!(f.exists() && l.symlink_metadata().is_ok());
+    }
+
+    #[test]
+    fn create_direct_refuses_existing_and_dangling_symlink() {
+        let d = tempdir().unwrap();
+        let t = d.path().join("t");
+        fs::write(&t, "old").unwrap();
+        let fill = |f: &mut File| f.write_all(b"new");
+        assert!(matches!(
+            create_direct(&t, 0o644, &fill),
+            Err(CoreError::Exists(_))
+        ));
+        assert_eq!(fs::read_to_string(&t).unwrap(), "old");
+        let l = d.path().join("l");
+        symlink(d.path().join("nowhere"), &l).unwrap();
+        assert!(matches!(
+            create_direct(&l, 0o644, &fill),
+            Err(CoreError::Exists(_))
+        ));
+        assert!(!d.path().join("nowhere").exists());
+    }
+
+    #[test]
+    fn create_direct_sets_mode_and_cleans_on_failure() {
+        let d = tempdir().unwrap();
+        let t = d.path().join("t");
+        create_direct(&t, 0o755, &|f: &mut File| f.write_all(b"x")).unwrap();
+        assert_eq!(mode_of(&t), 0o755);
+        assert_eq!(fs::read(&t).unwrap(), b"x");
+        let u = d.path().join("u");
+        let r = create_direct(&u, 0o644, &|_: &mut File| Err(io::Error::other("boom")));
+        assert!(matches!(r, Err(CoreError::Io(_))));
+        assert!(!u.exists());
     }
 }
