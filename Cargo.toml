@@ -12,11 +12,12 @@ i18n-embed-fl = "=0.10.1"
 rust-embed = "=8.14.0"
 tokio = { version = "=1.54.1", features = ["rt", "macros"] }
 freedesktop-desktop-entry = "=0.8.4"
-freedesktop-icons = { package = "cosmic-freedesktop-icons", git = "https://github.com/pop-os/freedesktop-icons" }
+freedesktop-icons = { package = "cosmic-freedesktop-icons", version = "=0.4.0", git = "https://github.com/pop-os/freedesktop-icons" }
 dirs = "=7.0.0"
 thiserror = "=2.0.21"
 
 [dependencies.libcosmic]
+version = "=1.0.0"
 git = "https://github.com/pop-os/libcosmic.git"
 rev = "009fb9d4138f25615122c4ccc42d025472da9cdd"
 default-features = false
@@ -24,3 +25,18 @@ features = ["winit", "wayland", "tokio", "a11y", "dbus-config", "multi-window", 
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+
+[package.metadata.deb]
+name = "aliadesk"
+maintainer = "Sined1010 <343844815+Sined1010@users.noreply.github.com>"
+section = "utils"
+priority = "optional"
+depends = "$auto"
+extended-description = "Offline shortcut manager for the COSMIC desktop. Lists installed apps, puts shortcuts on the desktop or in the app menu and creates launchers for AppImages. No network code."
+assets = [
+    ["target/release/aliadesk", "usr/bin/aliadesk", "755"],
+    ["resources/io.github.sined1010.AliaDesk.desktop", "usr/share/applications/io.github.sined1010.AliaDesk.desktop", "644"],
+    ["resources/io.github.sined1010.AliaDesk.metainfo.xml", "usr/share/metainfo/io.github.sined1010.AliaDesk.metainfo.xml", "644"],
+    ["resources/icons/hicolor/scalable/apps/io.github.sined1010.AliaDesk.svg", "usr/share/icons/hicolor/scalable/apps/io.github.sined1010.AliaDesk.svg", "644"],
+    ["LICENSE", "usr/share/doc/aliadesk/copyright", "644"],
+]

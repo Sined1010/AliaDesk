@@ -1,0 +1,26 @@
+# Privacy
+
+AliaDesk is built to work strictly offline.
+
+## What it does not do
+
+- It contains no HTTP, TLS or DNS code. The crates needed for that (reqwest, hyper, rustls, openssl, hickory and others) are banned in `deny.toml`, and CI fails if one appears in the dependency tree.
+- No telemetry, no analytics, no update checks, no logging, no log files, no caches.
+- It never executes anything, AppImages included.
+
+## What it does use
+
+- **Local Unix sockets only:** the D-Bus session bus (XDG file-chooser portal, `cosmic-settings-daemon`) and the accessibility bus. These are local inter-process connections, not network traffic.
+
+## What it stores
+
+- Three settings in cosmic-config, under `~/.config/cosmic/io.github.sined1010.AliaDesk/`: `appimage_dir`, `show_hidden`, `filter`.
+- `.desktop` files, only where you ask for them (your desktop folder, `~/.local/share/applications`, the AppImage folder you chose).
+
+## Check it yourself
+
+```sh
+cargo tree -i reqwest        # expected: an error saying the package is not in the graph / nothing to print
+cargo deny check bans        # expected: bans ok
+strace -f -e trace=connect aliadesk   # expected: only AF_UNIX connects, no AF_INET / AF_INET6
+```

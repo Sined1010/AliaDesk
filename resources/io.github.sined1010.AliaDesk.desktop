@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=AliaDesk
+Name[de]=AliaDesk
+Comment=Offline shortcut manager for the COSMIC desktop
+Comment[de]=Offline-Verknüpfungsverwaltung für den COSMIC-Desktop
+Type=Application
+Icon=io.github.sined1010.AliaDesk
+Exec=aliadesk
+Terminal=false
+StartupNotify=true
+Categories=Utility;
+Keywords=shortcut;desktop;launcher;appimage;
+Keywords[de]=Verknüpfung;Starter;Desktop;AppImage;

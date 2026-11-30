@@ -1,0 +1,46 @@
+name := 'aliadesk'
+appid := 'io.github.sined1010.AliaDesk'
+
+# Path to root file system, which defaults to `/`.
+rootdir := ''
+# The prefix for the `/usr` directory.
+prefix := '/usr'
+cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
+
+appdata := appid + '.metainfo.xml'
+desktop := appid + '.desktop'
+icon-svg := appid + '.svg'
+
+base-dir := absolute_path(clean(rootdir / prefix))
+appdata-dst := base-dir / 'share' / 'metainfo' / appdata
+bin-dst := base-dir / 'bin' / name
+desktop-dst := base-dir / 'share' / 'applications' / desktop
+icon-svg-dst := base-dir / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps' / icon-svg
+
+default: build-release
+
+build-release:
+    cargo build --release --locked
+
+run *args:
+    cargo run --release --locked -- {{args}}
+
+# fmt, clippy, tests
+check:
+    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+
+# licenses, bans (no network crates), sources, advisories
+audit:
+    cargo deny check
+
+deb:
+    cargo deb --locked
+
+install: build-release
+    install -Dm0755 {{ cargo-target-dir / 'release' / name }} {{bin-dst}}
+    install -Dm0644 {{ 'resources' / desktop }} {{desktop-dst}}
+    install -Dm0644 {{ 'resources' / appdata }} {{appdata-dst}}
+    install -Dm0644 {{ 'resources' / 'icons' / 'hicolor' / 'scalable' / 'apps' / icon-svg }} {{icon-svg-dst}}
+
+uninstall:
+    rm -f {{bin-dst}} {{desktop-dst}} {{appdata-dst}} {{icon-svg-dst}}
