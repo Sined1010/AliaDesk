@@ -271,7 +271,10 @@ fn load_roundtrips_render() {
         e.categories = vec!["Utility".into(), "Office".into()];
         if matches!(k, Kind::AppImage(_) | Kind::Executable(_)) {
             e.workdir = Some("/home/x".into());
-            e.icon = Some("utilities-terminal".into());
+            // An icon file in the tempdir, so the test doesn't depend on the host's icon theme.
+            let icon = fx.p("icon.png");
+            fs::write(&icon, b"png").unwrap();
+            e.icon = Some(icon.to_str().unwrap().into());
         }
         let v = create(&fx.dirs(), &e, false, true).unwrap();
         let m = list_managed(&fx.dirs())
