@@ -9,11 +9,11 @@ use cosmic::prelude::*;
 use cosmic::widget;
 use std::path::{Component, Path, PathBuf};
 
-/// Refuses `/`, the home folder itself and paths with `..` (compare canonical paths).
+/// Refuses `/`, the home folder, any folder above it and paths with `..` (compare canonical paths).
 pub fn dir_allowed(dir: &Path, canon: &Path, home_canon: &Path) -> bool {
     !dir.components().any(|c| c == Component::ParentDir)
         && canon != Path::new("/")
-        && canon != home_canon
+        && !home_canon.starts_with(canon)
 }
 
 /// The configured AppImage folder if allowed, else `~/Applications`. A hand-edited config
@@ -26,18 +26,25 @@ pub fn appimage_dir(configured: Option<&Path>, home: &Path) -> PathBuf {
         .map_or_else(|| home.join("Applications"), Path::to_path_buf)
 }
 
+/// `dir_rejected`: the stored folder is not allowed and the default applies.
 /// `scan` is `None` until the user ran a scan; `dir_error` is a refused folder pick.
 pub fn view<'a>(
     config: &'a Config,
+    dir_rejected: bool,
     scan: Option<&'a [PathBuf]>,
     dir_error: Option<&str>,
     busy: bool,
 ) -> Element<'a, Message> {
     let space = cosmic::theme::spacing();
-    let dir = config
-        .appimage_dir
-        .as_ref()
-        .map_or_else(|| fl!("appimage-dir-default"), |p| p.display().to_string());
+    // show the folder actually in effect
+    let (dir, ignored) = match &config.appimage_dir {
+        Some(p) if !dir_rejected => (p.display().to_string(), None),
+        Some(p) => (
+            fl!("appimage-dir-default"),
+            Some(fl!("appimage-dir-ignored", path = p.display().to_string())),
+        ),
+        None => (fl!("appimage-dir-default"), None),
+    };
     let found = scan.map(|files| {
         if files.is_empty() {
             return widget::text::body(fl!("scan-empty")).into();
@@ -57,14 +64,21 @@ pub fn view<'a>(
             })
             .into()
     });
-    widget::column::with_capacity(7)
-        .spacing(space.space_s)
-        .push(widget::text::heading(fl!("appimage-dir")))
-        .push(widget::text::body(dir))
+    let buttons = widget::row::with_capacity(2)
+        .spacing(space.space_xxs)
         .push(
             widget::button::standard(fl!("pick-folder"))
                 .on_press(Message::PickFile(PickTarget::AppImageDir)),
         )
+        .push_maybe(config.appimage_dir.is_some().then(|| {
+            widget::button::standard(fl!("appimage-dir-reset")).on_press(Message::ResetAppImageDir)
+        }));
+    widget::column::with_capacity(9)
+        .spacing(space.space_s)
+        .push(widget::text::heading(fl!("appimage-dir")))
+        .push(widget::text::body(dir))
+        .push_maybe(ignored.map(warning))
+        .push(buttons)
         .push_maybe(dir_error.map(|e| warning(e.to_owned())))
         .push(
             widget::toggler(config.show_hidden)
@@ -89,6 +103,12 @@ mod tests {
         assert!(!ok("/", "/"));
         assert!(!ok("/home/u", "/home/u"));
         assert!(!ok("/home/u/link-to-home", "/home/u"), "a symlink to home");
+        assert!(!ok("/home", "/home"), "a parent of home");
+        assert!(
+            !ok("/mnt/link-to-home-parent", "/home"),
+            "a symlink to a parent"
+        );
+        assert!(ok("/home/u2", "/home/u2"), "a sibling with a common prefix");
         assert!(
             !ok("/home/u/new/..", "/home/u/new/.."),
             "not resolvable, has .."

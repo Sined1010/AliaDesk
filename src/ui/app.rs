@@ -6,11 +6,11 @@ use super::manage_dialog::{self, Manage};
 use super::new_dialog::{self, Draft, Field, PickTarget, Plan, Type, overwrite_for};
 use super::settings::{self, appimage_dir, dir_allowed};
 use crate::core::appimage::{self, ImportOptions, RemoveScope, Removed};
-use crate::core::entry::NewEntry;
+use crate::core::entry::{Kind, NewEntry};
 use crate::core::error::{self, CoreError};
 use crate::core::filter::{self, Filter};
-use crate::core::fsops::Overwrite;
-use crate::core::generator::CATEGORIES;
+use crate::core::fsops::{Overwrite, make_executable};
+use crate::core::generator::{self, CATEGORIES};
 use crate::core::icons::{IconCheck, check_icon, icon_or_fallback};
 use crate::core::integration::{self, DesktopStatus, Managed};
 use crate::core::paths::XdgDirs;
@@ -57,6 +57,8 @@ pub struct AppModel {
     form_gen: u64,
     /// Refused AppImage folder, shown in the settings drawer.
     dir_error: Option<String>,
+    /// The stored AppImage folder is not allowed, so `~/Applications` is in effect.
+    dir_rejected: bool,
     /// Dropdown labels, built once because the dropdown borrows them.
     type_labels: Vec<String>,
     category_labels: Vec<String>,
@@ -88,6 +90,10 @@ pub enum Message {
     Saved(u64, Result<(), Arc<CoreError>>),
     /// Checked AppImage folder from the picker; `None` = refused.
     SetAppImageDir(Option<PathBuf>),
+    /// "Standard wiederherstellen": forget the stored AppImage folder.
+    ResetAppImageDir,
+    /// Background check of this stored folder: `true` = not allowed, the default applies.
+    DirChecked(Option<PathBuf>, bool),
     /// Remove the own row with this app id.
     OpenManage(String),
     RemoveAppImage(RemoveScope),
@@ -148,6 +154,7 @@ impl cosmic::Application for AppModel {
             scan: None,
             form_gen: 0,
             dir_error: None,
+            dir_rejected: false,
             type_labels: Type::ALL.into_iter().map(type_label).collect(),
             category_labels: std::iter::once(fl!("category-none"))
                 .chain(CATEGORIES.into_iter().map(category_label))
@@ -155,7 +162,8 @@ impl cosmic::Application for AppModel {
             toasts: Toasts::new(Message::CloseToast),
         };
         let title = app.update_title();
-        (app, Task::batch([title, load()]))
+        let check = app.check_dir();
+        (app, Task::batch([title, load(), check]))
     }
 
     fn header_start(&self) -> Vec<Element<'_, Self::Message>> {
@@ -194,6 +202,7 @@ impl cosmic::Application for AppModel {
             cosmic::app::context_drawer(
                 settings::view(
                     &self.config,
+                    self.dir_rejected,
                     self.scan.as_deref(),
                     self.dir_error.as_deref(),
                     self.busy,
@@ -220,7 +229,11 @@ impl cosmic::Application for AppModel {
         let filter = self.filter();
         let enabled = !self.busy && matches!(self.status, Some(DesktopStatus::Ready(_)));
         let banner = match &self.status {
-            Some(DesktopStatus::Missing(_)) => Some(fl!("banner-desktop-missing")),
+            Some(DesktopStatus::Missing(None)) => Some(fl!("banner-desktop-missing")),
+            Some(DesktopStatus::Missing(Some(p))) => Some(fl!(
+                "banner-desktop-missing-path",
+                path = p.display().to_string()
+            )),
             Some(DesktopStatus::ReadOnly(p)) => Some(fl!(
                 "banner-desktop-readonly",
                 path = p.display().to_string()
@@ -307,6 +320,7 @@ impl cosmic::Application for AppModel {
                 if let Some(Dialog::Form(d)) = &mut self.dialog {
                     d.overwrite = None;
                 }
+                return self.check_dir();
             }
             Message::Reload if !self.busy => {
                 self.busy = true;
@@ -405,8 +419,26 @@ impl cosmic::Application for AppModel {
                 }
                 self.scan = None;
                 self.dir_error = None;
+                self.dir_rejected = false; // checked by the picker
             }
             Message::SetAppImageDir(None) => self.dir_error = Some(fl!("appimage-dir-refused")),
+            Message::ResetAppImageDir => {
+                match &self.config_handle {
+                    Some(h) => {
+                        let _ = self.config.set_appimage_dir(h, None); // nothing to show if it fails
+                    }
+                    None => self.config.appimage_dir = None,
+                }
+                self.scan = None;
+                self.dir_error = None;
+                self.dir_rejected = false;
+            }
+            // a late result for a folder that is no longer stored is void
+            Message::DirChecked(dir, rejected) => {
+                if dir == self.config.appimage_dir {
+                    self.dir_rejected = rejected;
+                }
+            }
             Message::PickFailed => {
                 self.picking = None;
                 return self.report(fl!("pick-failed"));
@@ -445,21 +477,7 @@ impl cosmic::Application for AppModel {
                 // errors reload too (above): an update may have written one of two files
                 return load();
             }
-            Message::OpenManage(id) if !self.busy => {
-                let Some(row) = self.row(&id).filter(|r| r.own) else {
-                    return Task::none();
-                };
-                let target = row
-                    .menu
-                    .as_ref()
-                    .or(row.desktop.as_ref())
-                    .filter(|m| m.appimage)
-                    .and_then(|m| m.exec_target.clone());
-                self.dialog = Some(Dialog::Manage(match target {
-                    Some(t) => Manage::AppImage(Box::new(row), t),
-                    None => Manage::Remove(Box::new(row)),
-                }));
-            }
+            Message::OpenManage(id) if !self.busy => self.open_manage(&id),
             Message::RemoveAppImage(scope) => match self.dialog.take() {
                 Some(Dialog::Manage(Manage::AppImage(_, t))) => match scope {
                     RemoveScope::MenuOnly => return self.remove_appimage(t, scope),
@@ -545,6 +563,20 @@ impl AppModel {
         }
     }
 
+    /// Finds out off the UI thread whether the stored AppImage folder is in effect.
+    fn check_dir(&self) -> Task<cosmic::Action<Message>> {
+        let dir = self.config.appimage_dir.clone();
+        let stored = dir.clone();
+        blocking(
+            move |d| {
+                Ok(dir
+                    .as_deref()
+                    .is_some_and(|p| appimage_dir(Some(p), &d.home) != p))
+            },
+            move |r| Message::DirChecked(stored, r.unwrap_or(false)),
+        )
+    }
+
     fn filter(&self) -> Filter {
         self.filters
             .active_data::<Filter>()
@@ -622,7 +654,12 @@ impl AppModel {
                     };
                     appimage::import(dirs, &dir, &src, &o).map(drop)
                 }
-                Plan::Create(e, desktop, menu) => {
+                Plan::Create(e, desktop, menu, chmod) => {
+                    // validate first, so a refused entry never leaves a chmod behind
+                    generator::render(&e)?;
+                    if chmod && let Kind::Executable(p) = &e.kind {
+                        make_executable(p)?;
+                    }
                     integration::create(dirs, &e, desktop, menu).map(drop)
                 }
             },
@@ -643,6 +680,23 @@ impl AppModel {
         )
     }
 
+    /// The remove confirmation for an own row: plain, or graded for an AppImage.
+    fn open_manage(&mut self, id: &str) {
+        let Some(row) = self.row(id).filter(|r| r.own) else {
+            return;
+        };
+        let target = row
+            .menu
+            .as_ref()
+            .or(row.desktop.as_ref())
+            .filter(|m| m.appimage)
+            .and_then(|m| m.exec_target.clone());
+        self.dialog = Some(Dialog::Manage(match target {
+            Some(t) => Manage::AppImage(Box::new(row), t),
+            None => Manage::Remove(Box::new(row)),
+        }));
+    }
+
     fn row(&self, id: &str) -> Option<Row> {
         self.rows.iter().find(|r| r.app.id == id).cloned()
     }
@@ -660,6 +714,11 @@ impl AppModel {
                 integration::link_app(d, &row.app, Overwrite::Never).map(drop)
             }),
             (false, false, ..) => op(None, move |d| integration::unlink_app(d, &id)),
+            // desktop-only (web link, file, folder, ...): switching off deletes it, so ask first
+            (true, false, None, Some(_)) => {
+                self.open_manage(&id);
+                return Task::none();
+            }
             (true, false, _, Some(desk)) => op(None, move |_| integration::remove(&desk)),
             (true, true, Some(menu), None) => op(None, move |d| {
                 integration::create(d, &integration::load(&menu)?, true, false).map(drop)
@@ -821,10 +880,40 @@ fn error_text(e: &CoreError) -> String {
     match e {
         CoreError::Exists(p) => fl!("error-exists", path = p.display().to_string()),
         CoreError::NotManaged(p) => fl!("error-not-managed", path = p.display().to_string()),
+        // `%` and `=` are refused in a program path (see build_exec): renaming fixes it
+        CoreError::UnsafePath(p) if p.contains(['%', '=']) => {
+            fl!("error-unsafe-rename", path = p.as_str())
+        }
         CoreError::UnsafePath(p) => fl!("error-unsafe-path", path = p.as_str()),
         CoreError::NotAppImage => fl!("error-not-appimage"),
-        CoreError::Invalid(_) => fl!("error-invalid"),
+        CoreError::Invalid(d) if d.is_empty() => fl!("error-invalid"),
+        CoreError::Invalid(d) => fl!("error-invalid-detail", detail = d.as_str()),
         CoreError::DesktopUnavailable => fl!("error-desktop-unavailable"),
-        CoreError::Io(_) => fl!("error-io"),
+        CoreError::Io(e) => fl!("error-io", reason = e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_texts_carry_the_useful_detail() {
+        let t = error_text(&CoreError::UnsafePath("/h/50%off.sh".into()));
+        assert!(t.contains("/h/50%off.sh") && t.contains("rename"), "{t}");
+        let t = error_text(&CoreError::UnsafePath("/h/a=b".into()));
+        assert!(t.contains("rename"), "{t}");
+        let t = error_text(&CoreError::UnsafePath("symlink: /h/x".into()));
+        assert!(!t.contains("rename") && t.contains("symlink: /h/x"), "{t}");
+        let io = io::Error::from(io::ErrorKind::PermissionDenied);
+        let reason = io.to_string();
+        let t = error_text(&CoreError::Io(io));
+        assert!(t.contains(&reason), "{t}");
+        assert_eq!(
+            error_text(&CoreError::Invalid(String::new())),
+            fl!("error-invalid")
+        );
+        let t = error_text(&CoreError::Invalid("no entry requested".into()));
+        assert!(t.contains("no entry requested"), "{t}");
     }
 }

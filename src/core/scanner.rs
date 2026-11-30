@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Finds installed apps in all XDG application dirs. RAM only, nothing is executed.
-use crate::core::entry::{AppEntry, Format};
+use crate::core::entry::{APPIMAGE_KEY, AppEntry, Format};
 use crate::core::paths::{XdgDirs, desktop_file_id};
 use freedesktop_desktop_entry::DesktopEntry;
 use std::collections::HashSet;
@@ -86,7 +86,9 @@ pub fn detect_format(path: &Path, entry: &DesktopEntry, dirs: &XdgDirs) -> Forma
         .exec()
         .and_then(first_token)
         .is_some_and(|t| t.to_lowercase().ends_with(".appimage"));
-    if appimage_key || appimage_exec {
+    // our marker also covers in-place imports whose file name lacks `.AppImage`
+    let ours = entry.desktop_entry(APPIMAGE_KEY) == Some("true");
+    if appimage_key || appimage_exec || ours {
         return Format::AppImage;
     }
     if path.starts_with(&dirs.data_home) {

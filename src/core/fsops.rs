@@ -206,7 +206,13 @@ pub(crate) fn move_with(
             Err(e) => return Err(e.into()),
         },
     }
-    Ok(fs::remove_file(src)?)
+    // dst is complete and ours (never src itself: same path fails as Exists, rename returns
+    // early). If src stays, drop dst so no second copy is left behind; src keeps the data.
+    if let Err(e) = fs::remove_file(src) {
+        let _ = fs::remove_file(dst);
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 /// Metadata of a regular file; symlinks are `UnsafePath`, anything else `Invalid`.
@@ -225,6 +231,15 @@ pub fn reject_symlink(path: &Path) -> Result<fs::Metadata> {
         )));
     }
     Ok(m)
+}
+
+/// chmod 0o755 on a regular file; symlinks are refused, so their target is never touched.
+pub fn make_executable(path: &Path) -> Result<()> {
+    reject_symlink(path)?;
+    Ok(fs::set_permissions(
+        path,
+        fs::Permissions::from_mode(0o755),
+    )?)
 }
 
 /// Reads the marker with the same parser COSMIC uses, so both always agree.
@@ -548,6 +563,27 @@ mod tests {
             Err(CoreError::Exists(_))
         ));
         assert!(!d.path().join("nowhere").exists());
+    }
+
+    #[test]
+    fn make_executable_sets_0755_and_refuses_symlinks() {
+        let d = tempdir().unwrap();
+        let f = d.path().join("run.sh");
+        fs::write(&f, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
+        make_executable(&f).unwrap();
+        assert_eq!(mode_of(&f), 0o755);
+        let real = d.path().join("real");
+        fs::write(&real, b"x").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        let l = d.path().join("l");
+        symlink(&real, &l).unwrap();
+        assert!(matches!(make_executable(&l), Err(CoreError::UnsafePath(_))));
+        assert_eq!(mode_of(&real), 0o600, "symlink target untouched");
+        assert!(matches!(
+            make_executable(d.path()),
+            Err(CoreError::Invalid(_))
+        ));
     }
 
     #[test]

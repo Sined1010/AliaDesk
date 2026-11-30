@@ -84,7 +84,8 @@ pub enum Field {
 pub enum Plan {
     Update(Vec<Managed>, NewEntry),
     Import(PathBuf, ImportOptions),
-    Create(NewEntry, bool, bool),
+    /// Entry, desktop, menu, chmod 0o755 on the program first.
+    Create(NewEntry, bool, bool, bool),
 }
 
 /// `Confirmed` only if the user confirmed exactly the path the import will now write.
@@ -126,7 +127,8 @@ impl Draft {
             desktop: true,
             menu: ty == Type::AppImage,
             placement: Placement::InPlace,
-            make_executable: true,
+            // AppImages are meant to run; a script stays as the user left it unless ticked
+            make_executable: ty == Type::AppImage,
             needs_exec: false,
             icon_warning: false,
             overwrite: None,
@@ -161,6 +163,11 @@ impl Draft {
     /// Menu entries are offered for AppImages and programs only.
     pub fn menu_shown(&self) -> bool {
         matches!(self.ty, Type::AppImage | Type::Program)
+    }
+
+    /// "Ausführbar machen" is offered for a new AppImage or program without execute bit.
+    pub fn exec_offered(&self) -> bool {
+        self.edit.is_none() && self.needs_exec && matches!(self.ty, Type::AppImage | Type::Program)
     }
 
     pub fn update(&mut self, f: Field) {
@@ -211,6 +218,7 @@ impl Draft {
                 }
                 self.file = Some(p);
                 self.needs_exec = false;
+                self.make_executable = self.ty == Type::AppImage;
             }
             PickTarget::Workdir => self.workdir = Some(p),
             // shortcut: a non-UTF-8 icon path is ignored; a .desktop value must be UTF-8 anyway
@@ -268,12 +276,13 @@ impl Draft {
         if !self.desktop && !menu {
             return None;
         }
+        let chmod = self.exec_offered() && self.make_executable;
         Some(match e.kind {
             Kind::AppImage(src) => Plan::Import(
                 src,
                 ImportOptions {
                     placement: self.placement,
-                    make_executable: self.needs_exec && self.make_executable,
+                    make_executable: chmod,
                     desktop: self.desktop,
                     menu,
                     name: e.name,
@@ -282,7 +291,7 @@ impl Draft {
                     overwrite_appimage: ow,
                 },
             ),
-            _ => Plan::Create(e, self.desktop, menu),
+            _ => Plan::Create(e, self.desktop, menu, chmod),
         })
     }
 }
@@ -388,10 +397,18 @@ pub fn view<'a>(
             .push(widget::text::heading(fl!("placement")))
             .push(radio(fl!("placement-in-place"), Placement::InPlace))
             .push(radio(fl!("placement-move"), Placement::Move))
-            .push(radio(fl!("placement-copy"), Placement::Copy))
+            .push(radio(fl!("placement-copy"), Placement::Copy));
+    }
+    if d.exec_offered() {
+        col = col
+            .push(check(
+                fl!("make-executable"),
+                d.make_executable,
+                Field::Exec,
+            ))
             .push_maybe(
-                d.needs_exec
-                    .then(|| check(fl!("make-executable"), d.make_executable, Field::Exec)),
+                (d.ty == Type::Program && !d.make_executable)
+                    .then(|| warning(fl!("not-executable-warning"))),
             );
     }
     if d.ty == Type::Program {
@@ -601,7 +618,7 @@ mod tests {
         assert!(d.plan(Overwrite::Never).is_none());
         d.update(Field::Url("https://docs.example/x".into()));
         assert!(!d.url_invalid());
-        let Some(Plan::Create(e, true, false)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Create(e, true, false, false)) = d.plan(Overwrite::Never) else {
             panic!("expected a desktop-only create");
         };
         assert_eq!(e.kind, Kind::Url("https://docs.example/x".into()));
@@ -612,7 +629,7 @@ mod tests {
         let mut d = Draft::new(Type::Open);
         d.set_path(PickTarget::Folder, "/h/Docs".into());
         d.menu = true; // left over, the checkbox is hidden for this type
-        let Some(Plan::Create(e, true, false)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Create(e, true, false, false)) = d.plan(Overwrite::Never) else {
             panic!("expected a desktop-only create");
         };
         assert_eq!(e.kind, Kind::Open("/h/Docs".into()));
@@ -673,6 +690,56 @@ mod tests {
             panic!("expected an import");
         };
         assert!(!o.make_executable);
+    }
+
+    #[test]
+    fn program_without_exec_bit_offers_chmod_unticked() {
+        let mut d = Draft::new(Type::Program);
+        d.set_path(PickTarget::File, "/h/bin/run.sh".into());
+        assert!(!d.exec_offered(), "probe not back yet");
+        let file = d.file.clone();
+        d.update(Field::Probed(file, None, true, false));
+        assert!(d.exec_offered());
+        let Some(Plan::Create(_, true, false, false)) = d.plan(Overwrite::Never) else {
+            panic!("expected a create without chmod: unticked by default");
+        };
+        d.update(Field::Exec(true));
+        let Some(Plan::Create(e, true, false, true)) = d.plan(Overwrite::Never) else {
+            panic!("expected a create with chmod");
+        };
+        assert_eq!(e.kind, Kind::Executable("/h/bin/run.sh".into()));
+        // a new pick drops the tick given for the old file
+        d.set_path(PickTarget::File, "/h/bin/other.sh".into());
+        assert!(!d.make_executable && !d.exec_offered());
+        let file = d.file.clone();
+        d.update(Field::Probed(file, None, true, false));
+        assert!(!d.make_executable && d.exec_offered());
+        // ticked, but the file is already executable: no chmod
+        d.update(Field::Exec(true));
+        let file = d.file.clone();
+        d.update(Field::Probed(file, None, false, false));
+        let Some(Plan::Create(_, _, _, false)) = d.plan(Overwrite::Never) else {
+            panic!("expected a create without chmod");
+        };
+    }
+
+    #[test]
+    fn chmod_is_offered_only_for_new_programs_and_appimages() {
+        for (ty, offered) in [
+            (Type::AppImage, true),
+            (Type::Program, true),
+            (Type::Open, false),
+            (Type::Url, false),
+        ] {
+            let mut d = Draft::new(ty);
+            d.needs_exec = true;
+            assert_eq!(d.exec_offered(), offered, "{ty:?}");
+            d.edit = Some(vec![managed("/h/Desktop/a.desktop", Location::Desktop)]);
+            assert!(!d.exec_offered(), "{ty:?} when editing");
+        }
+        // AppImages keep their ticked default
+        assert!(Draft::new(Type::AppImage).make_executable);
+        assert!(!Draft::new(Type::Program).make_executable);
     }
 
     #[test]
@@ -741,10 +808,13 @@ mod tests {
             false,
         );
         let _ = manage(&Manage::Everything("/h/a.AppImage".into()), true);
-        let cfg = super::super::config::Config::default();
+        let mut cfg = super::super::config::Config::default();
         let found = vec![PathBuf::from("/h/Applications/x.AppImage")];
-        let _ = super::super::settings::view(&cfg, Some(&found), Some("e"), true);
-        let _ = super::super::settings::view(&cfg, Some(&[]), None, false);
+        let _ = super::super::settings::view(&cfg, false, Some(&found), Some("e"), true);
+        let _ = super::super::settings::view(&cfg, false, Some(&[]), None, false);
+        cfg.appimage_dir = Some("/".into());
+        let _ = super::super::settings::view(&cfg, true, None, None, false);
+        let _ = super::super::settings::view(&cfg, false, None, None, false);
     }
 
     #[test]

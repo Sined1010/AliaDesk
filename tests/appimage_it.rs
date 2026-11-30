@@ -352,3 +352,23 @@ fn planned_target_matches_the_exists_path() {
         Some(shown)
     );
 }
+
+/// The target is complete but the source cannot be removed: no second copy stays behind.
+#[test]
+fn move_whose_source_cannot_be_removed_leaves_no_copy() {
+    let f = Fx::new();
+    let src = f.image("dl/App.AppImage");
+    fs::set_permissions(f.p("dl"), fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores the read-only folder, so the failure cannot be provoked
+    let root = fs::write(f.p("dl/probe"), "x").is_ok();
+    let r = (!root).then(|| import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move)));
+    fs::set_permissions(f.p("dl"), fs::Permissions::from_mode(0o755)).unwrap();
+    let Some(r) = r else {
+        eprintln!("skipped: running as root");
+        return;
+    };
+    assert!(matches!(r, Err(CoreError::Io(_))));
+    assert_eq!(fs::read(&src).unwrap(), fake(2));
+    assert!(!f.ai_dir().join("App.AppImage").exists());
+    assert!(list_managed(&f.dirs()).is_empty());
+}

@@ -3,7 +3,7 @@
 use super::{
     entry::{Kind, NewEntry},
     error::{CoreError, Result},
-    fsops::{Overwrite, copy_into, ensure_dir, move_into, reject_symlink},
+    fsops::{Overwrite, copy_into, ensure_dir, make_executable, move_into, reject_symlink},
     generator,
     integration::{self, DesktopStatus, Location, Managed},
     paths::XdgDirs,
@@ -12,7 +12,7 @@ use super::{
 use std::{
     fs,
     io::Read,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -110,7 +110,7 @@ pub fn import(
     }
     let created = (|| {
         if o.make_executable {
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+            make_executable(&target)?;
         }
         integration::create(dirs, &entry, o.desktop, o.menu)
     })();

@@ -194,3 +194,21 @@ fn appimage_by_quoted_exec() {
     );
     assert_eq!(fx.scan()[0].format, Format::AppImage);
 }
+
+/// An AppImage imported in place may have any file name; our marker still says what it is.
+#[test]
+fn appimage_marker_counts_even_without_suffix() {
+    let fx = Fx::new();
+    fx.put(
+        &format!("{USER}/aliadesk-tool.desktop"),
+        "[Desktop Entry]\nType=Application\nName=T\nExec=\"/h/bin/tool\"\nX-AliaDesk-Managed=true\nX-AliaDesk-AppImage-Managed=true\n",
+    );
+    fx.put(
+        &format!("{USER}/aliadesk-script.desktop"),
+        "[Desktop Entry]\nType=Application\nName=S\nExec=\"/h/bin/s\"\nX-AliaDesk-Managed=true\nX-AliaDesk-AppImage-Managed=false\n",
+    );
+    let r = fx.scan();
+    let f = |n: &str| r.iter().find(|a| a.name == n).unwrap().format;
+    assert_eq!(f("T"), Format::AppImage);
+    assert_eq!(f("S"), Format::User);
+}
