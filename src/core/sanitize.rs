@@ -64,7 +64,14 @@ pub fn validate_url(url: &str) -> Result<String> {
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))
         .ok_or_else(invalid)?;
-    if rest.starts_with(['/', '?', '#']) || rest.is_empty() {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let hostport = authority.rsplit('@').next().unwrap_or_default();
+    let host = match hostport.strip_prefix('[') {
+        // bracketed IPv6: the port may only follow the closing `]`
+        Some(r) => r.split(']').next().unwrap_or_default(),
+        None => hostport.split(':').next().unwrap_or_default(),
+    };
+    if host.is_empty() {
         return Err(invalid());
     }
     Ok(url.to_owned())
@@ -153,6 +160,8 @@ mod tests {
     fn url_cases() {
         assert!(validate_url("https://example.org/a?b=c").is_ok());
         assert!(validate_url("HTTP://x.de").is_ok());
+        assert!(validate_url("https://user@example.org:8443/p").is_ok());
+        assert!(validate_url("http://[::1]:8080/").is_ok());
         for u in [
             "javascript:alert(1)",
             "file:///etc",
@@ -160,6 +169,11 @@ mod tests {
             "https:///path",
             "https://a b",
             "https://a\u{7}b",
+            "https://@",
+            "http://@/x",
+            "https://:80/",
+            "https://user@/",
+            "http://[]:80/",
         ] {
             assert!(validate_url(u).is_err(), "{u:?}");
         }
