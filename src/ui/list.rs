@@ -134,8 +134,9 @@ fn badge(format: Format) -> String {
     }
 }
 
-/// One list row; the toggle is inactive unless `enabled`.
-pub fn view(row: &Row, enabled: bool) -> Element<'_, Message> {
+/// One list row; the toggle is inactive unless `enabled` (desktop ready), edit and remove
+/// unless `idle` (they also work without a desktop folder).
+pub fn view(row: &Row, enabled: bool, idle: bool) -> Element<'_, Message> {
     let icon = if row.icon.starts_with('/') {
         widget::icon::from_path(row.icon.clone().into())
     } else {
@@ -146,7 +147,14 @@ pub fn view(row: &Row, enabled: bool) -> Element<'_, Message> {
         text = text.push(widget::text::caption(c));
     }
     let id = row.app.id.clone();
-    widget::row::with_capacity(5)
+    let button = |icon: &'static str, tip: String, msg: Message| {
+        widget::tooltip(
+            widget::button::icon(widget::icon::from_name(icon)).on_press_maybe(idle.then_some(msg)),
+            widget::text(tip),
+            widget::tooltip::Position::Bottom,
+        )
+    };
+    widget::row::with_capacity(7)
         .push(widget::icon(icon).size(32))
         .push(text.width(Length::Fill))
         .push_maybe(
@@ -155,6 +163,20 @@ pub fn view(row: &Row, enabled: bool) -> Element<'_, Message> {
                 .then(|| widget::text::caption(fl!("hint-hidden"))),
         )
         .push(widget::text::caption(badge(row.app.format)))
+        .push_maybe(row.own.then(|| {
+            button(
+                "edit-symbolic",
+                fl!("edit"),
+                Message::Edit(row.app.id.clone()),
+            )
+        }))
+        .push_maybe(row.own.then(|| {
+            button(
+                "edit-delete-symbolic",
+                fl!("remove"),
+                Message::OpenManage(row.app.id.clone()),
+            )
+        }))
         .push(
             widget::toggler(row.on_desktop())
                 .label(fl!("toggle-desktop"))

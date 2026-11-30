@@ -308,3 +308,21 @@ fn import_entry_failure_restores_moved_file() {
     assert!(src.exists());
     assert!(!f.ai_dir().join("App.AppImage").exists());
 }
+
+/// "Integrieren" + Move/Copy + "Überschreiben": the file is its own target and must survive.
+#[test]
+fn confirmed_move_or_copy_onto_itself_keeps_the_file() {
+    for pl in [Placement::Move, Placement::Copy] {
+        let f = Fx::new();
+        let src = f.image("home/Applications/Tool.AppImage");
+        let mut o = opts(pl);
+        assert!(matches!(
+            import(&f.dirs(), &f.ai_dir(), &src, &o),
+            Err(CoreError::Exists(_))
+        ));
+        o.overwrite_appimage = Overwrite::Confirmed;
+        let r = import(&f.dirs(), &f.ai_dir(), &src, &o).unwrap();
+        assert_eq!(r.appimage, src);
+        assert_eq!(fs::read(&src).unwrap(), fake(2), "{pl:?}");
+    }
+}

@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The "+ Neu / AppImage" form: its state, the pure rules and its view. Also used for editing.
+
+use super::app::Message;
+use crate::core::appimage::{ImportOptions, Placement};
+use crate::core::entry::{Kind, NewEntry};
+use crate::core::fsops::Overwrite;
+use crate::core::generator::CATEGORIES;
+use crate::core::integration::{Location, Managed};
+use crate::core::sanitize::validate_url;
+use crate::fl;
+use cosmic::iced::Length;
+use cosmic::prelude::*;
+use cosmic::widget;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Type {
+    AppImage,
+    Program,
+    Open,
+    Url,
+}
+
+impl Type {
+    pub const ALL: [Type; 4] = [Type::AppImage, Type::Program, Type::Open, Type::Url];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickTarget {
+    File,
+    Folder,
+    Workdir,
+    Icon,
+    AppImageDir,
+}
+
+#[derive(Debug, Clone)]
+pub struct Draft {
+    pub ty: Type,
+    /// Editing: the files carried by the row. Type, target and placement are fixed then.
+    pub edit: Option<Vec<Managed>>,
+    pub file: Option<PathBuf>,
+    pub url: String,
+    pub name: String,
+    /// Not editable, only kept when editing.
+    pub comment: Option<String>,
+    pub icon: Option<String>,
+    pub categories: Vec<String>,
+    pub terminal: bool,
+    pub workdir: Option<PathBuf>,
+    pub desktop: bool,
+    pub menu: bool,
+    pub placement: Placement,
+    pub make_executable: bool,
+    /// From the background probe: the picked file has no execute bit.
+    pub needs_exec: bool,
+    /// From the background probe: `check_icon` said Unsupported or Missing.
+    pub icon_warning: bool,
+    /// Import target that already exists, waiting for the overwrite confirmation.
+    pub overwrite: Option<PathBuf>,
+    pub error: Option<String>,
+}
+
+/// Form edits; `Probed` carries the background check for the file and icon it was made for.
+#[derive(Debug, Clone)]
+pub enum Field {
+    Type(usize),
+    Name(String),
+    Url(String),
+    Placement(Placement),
+    Exec(bool),
+    Desktop(bool),
+    Menu(bool),
+    Terminal(bool),
+    Category(usize),
+    ClearWorkdir,
+    ClearIcon,
+    Probed(Option<PathBuf>, Option<String>, bool, bool),
+}
+
+/// What Save does.
+#[derive(Debug, Clone)]
+pub enum Plan {
+    Update(Vec<Managed>, NewEntry),
+    Import(PathBuf, ImportOptions),
+    Create(NewEntry, bool, bool),
+}
+
+/// Name suggestion from a picked file: the file name, without `.AppImage` for AppImages.
+pub fn name_from(p: &Path, ty: Type) -> String {
+    let n = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let cut = n.len().saturating_sub(".appimage".len());
+    match n.get(cut..) {
+        Some(tail) if ty == Type::AppImage && cut > 0 && tail.eq_ignore_ascii_case(".appimage") => {
+            n[..cut].to_owned()
+        }
+        _ => n,
+    }
+}
+
+impl Draft {
+    pub fn new(ty: Type) -> Self {
+        Draft {
+            ty,
+            edit: None,
+            file: None,
+            url: String::new(),
+            name: String::new(),
+            comment: None,
+            icon: None,
+            categories: Vec::new(),
+            terminal: false,
+            workdir: None,
+            desktop: true,
+            menu: ty == Type::AppImage,
+            placement: Placement::InPlace,
+            make_executable: true,
+            needs_exec: false,
+            icon_warning: false,
+            overwrite: None,
+            error: None,
+        }
+    }
+
+    pub fn edit(e: NewEntry, managed: Vec<Managed>) -> Self {
+        let (ty, file, url) = match e.kind {
+            Kind::AppImage(p) => (Type::AppImage, Some(p), String::new()),
+            Kind::Executable(p) => (Type::Program, Some(p), String::new()),
+            Kind::Open(p) => (Type::Open, Some(p), String::new()),
+            Kind::Url(u) => (Type::Url, None, u),
+        };
+        let has = |l| managed.iter().any(|m| m.location == l);
+        Draft {
+            file,
+            url,
+            name: e.name,
+            comment: e.comment,
+            icon: e.icon,
+            categories: e.categories,
+            terminal: e.terminal,
+            workdir: e.workdir,
+            desktop: has(Location::Desktop),
+            menu: has(Location::Menu),
+            edit: Some(managed),
+            ..Draft::new(ty)
+        }
+    }
+
+    /// Menu entries are offered for AppImages and programs only.
+    pub fn menu_shown(&self) -> bool {
+        matches!(self.ty, Type::AppImage | Type::Program)
+    }
+
+    pub fn update(&mut self, f: Field) {
+        match f {
+            Field::Type(i) => {
+                if self.edit.is_none()
+                    && let Some(&ty) = Type::ALL.get(i)
+                {
+                    *self = Draft::new(ty);
+                }
+            }
+            Field::Name(n) => self.name = n,
+            Field::Url(u) => self.url = u,
+            Field::Placement(p) => self.placement = p,
+            Field::Exec(b) => self.make_executable = b,
+            Field::Desktop(b) => self.desktop = b,
+            Field::Menu(b) => self.menu = b,
+            Field::Terminal(b) => self.terminal = b,
+            Field::Category(i) => {
+                self.categories = match i.checked_sub(1).and_then(|i| CATEGORIES.get(i)) {
+                    Some(c) => vec![(*c).to_owned()],
+                    None => Vec::new(),
+                };
+            }
+            Field::ClearWorkdir => self.workdir = None,
+            Field::ClearIcon => {
+                self.icon = None;
+                self.icon_warning = false;
+            }
+            Field::Probed(file, icon, needs_exec, icon_warning) => {
+                if file == self.file && icon == self.icon {
+                    self.needs_exec = needs_exec;
+                    self.icon_warning = icon_warning;
+                }
+            }
+        }
+    }
+
+    /// File and Folder set the target and refresh an untouched name suggestion.
+    pub fn set_path(&mut self, t: PickTarget, p: PathBuf) {
+        match t {
+            PickTarget::File | PickTarget::Folder => {
+                let untouched = self.name.is_empty()
+                    || self.file.as_deref().map(|f| name_from(f, self.ty))
+                        == Some(self.name.clone());
+                if untouched {
+                    self.name = name_from(&p, self.ty);
+                }
+                self.file = Some(p);
+                self.needs_exec = false;
+            }
+            PickTarget::Workdir => self.workdir = Some(p),
+            // shortcut: a non-UTF-8 icon path is ignored; a .desktop value must be UTF-8 anyway
+            PickTarget::Icon => {
+                self.icon = p.to_str().map(str::to_owned);
+                self.icon_warning = false;
+            }
+            PickTarget::AppImageDir => {}
+        }
+    }
+
+    /// Dropdown index: 0 = none, `None` when the entry has several categories.
+    pub fn category_index(&self) -> Option<usize> {
+        match self.categories.as_slice() {
+            [] => Some(0),
+            [c] => CATEGORIES.iter().position(|x| x == c).map(|i| i + 1),
+            _ => None,
+        }
+    }
+
+    pub fn url_invalid(&self) -> bool {
+        !self.url.is_empty() && validate_url(&self.url).is_err()
+    }
+
+    pub fn entry(&self) -> Option<NewEntry> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let kind = match self.ty {
+            Type::AppImage => Kind::AppImage(self.file.clone()?),
+            Type::Program => Kind::Executable(self.file.clone()?),
+            Type::Open => Kind::Open(self.file.clone()?),
+            Type::Url => Kind::Url(validate_url(&self.url).ok()?),
+        };
+        let program = self.ty == Type::Program;
+        Some(NewEntry {
+            kind,
+            name: name.to_owned(),
+            comment: self.comment.clone(),
+            icon: self.icon.clone(),
+            categories: self.categories.clone(),
+            terminal: program && self.terminal,
+            workdir: self.workdir.clone().filter(|_| program),
+        })
+    }
+
+    /// `None` keeps Save disabled.
+    pub fn plan(&self, ow: Overwrite) -> Option<Plan> {
+        let e = self.entry()?;
+        if let Some(ms) = &self.edit {
+            return Some(Plan::Update(ms.clone(), e));
+        }
+        let menu = self.menu && self.menu_shown();
+        if !self.desktop && !menu {
+            return None;
+        }
+        Some(match e.kind {
+            Kind::AppImage(src) => Plan::Import(
+                src,
+                ImportOptions {
+                    placement: self.placement,
+                    make_executable: self.needs_exec && self.make_executable,
+                    desktop: self.desktop,
+                    menu,
+                    name: e.name,
+                    icon: e.icon,
+                    categories: e.categories,
+                    overwrite_appimage: ow,
+                },
+            ),
+            _ => Plan::Create(e, self.desktop, menu),
+        })
+    }
+}
+
+/// Text in the warning style of the desktop banner.
+pub fn warning<'a>(text: String) -> Element<'a, Message> {
+    widget::container(widget::text::body(text))
+        .class(cosmic::theme::Container::custom(
+            widget::warning::warning_container,
+        ))
+        .padding(cosmic::theme::spacing().space_xs)
+        .width(Length::Fill)
+        .into()
+}
+
+fn path_text(p: Option<&Path>, none: String) -> String {
+    p.map_or(none, |p| p.display().to_string())
+}
+
+fn pick(label: String, t: PickTarget) -> Element<'static, Message> {
+    widget::button::standard(label)
+        .on_press(Message::PickFile(t))
+        .into()
+}
+
+fn check(label: String, on: bool, f: fn(bool) -> Field) -> Element<'static, Message> {
+    widget::checkbox(on)
+        .label(label)
+        .on_toggle(move |b| Message::Form(f(b)))
+        .into()
+}
+
+/// The form dialog. `types` and `categories` are the dropdown labels (categories with "none" first).
+pub fn view<'a>(
+    d: &'a Draft,
+    types: &'a [String],
+    categories: &'a [String],
+    busy: bool,
+) -> Element<'a, Message> {
+    let space = cosmic::theme::spacing();
+    let new = d.edit.is_none();
+    let mut col = widget::column::with_capacity(16).spacing(space.space_xs);
+    if new {
+        let i = Type::ALL.iter().position(|t| *t == d.ty);
+        col = col.push(widget::settings::item(
+            fl!("type"),
+            widget::dropdown(types, i, |i| Message::Form(Field::Type(i))),
+        ));
+    }
+    col = match d.ty {
+        Type::Url => col.push(
+            widget::text_input(fl!("url-placeholder"), &d.url)
+                .label(fl!("url"))
+                .on_input(|u| Message::Form(Field::Url(u)))
+                .helper_text(if d.url_invalid() {
+                    fl!("url-invalid")
+                } else {
+                    String::new()
+                }),
+        ),
+        ty => {
+            let mut buttons = widget::row::with_capacity(2).spacing(space.space_xxs);
+            // an AppImage entry keeps its file when edited
+            if new || ty != Type::AppImage {
+                buttons = buttons.push(pick(fl!("pick-file"), PickTarget::File));
+            }
+            if ty == Type::Open {
+                buttons = buttons.push(pick(fl!("pick-folder"), PickTarget::Folder));
+            }
+            col.push(widget::text::heading(fl!("target")))
+                .push(widget::text::body(path_text(
+                    d.file.as_deref(),
+                    fl!("no-file"),
+                )))
+                .push(buttons)
+        }
+    };
+    col = col.push(
+        widget::text_input("", &d.name)
+            .label(fl!("name"))
+            .on_input(|n| Message::Form(Field::Name(n))),
+    );
+    let icon_buttons = widget::row::with_capacity(2)
+        .spacing(space.space_xxs)
+        .push(pick(fl!("pick-file"), PickTarget::Icon))
+        .push_maybe(d.icon.is_some().then(|| {
+            widget::button::standard(fl!("reset")).on_press(Message::Form(Field::ClearIcon))
+        }));
+    col = col
+        .push(widget::text::heading(fl!("icon")))
+        .push(widget::text::body(
+            d.icon.clone().unwrap_or_else(|| fl!("icon-default")),
+        ))
+        .push_maybe(d.icon_warning.then(|| warning(fl!("icon-warning"))))
+        .push(icon_buttons);
+    if new && d.ty == Type::AppImage {
+        let radio = |label: String, p: Placement| {
+            widget::radio(widget::text::body(label), p, Some(d.placement), |p| {
+                Message::Form(Field::Placement(p))
+            })
+        };
+        col = col
+            .push(widget::text::heading(fl!("placement")))
+            .push(radio(fl!("placement-in-place"), Placement::InPlace))
+            .push(radio(fl!("placement-move"), Placement::Move))
+            .push(radio(fl!("placement-copy"), Placement::Copy))
+            .push_maybe(
+                d.needs_exec
+                    .then(|| check(fl!("make-executable"), d.make_executable, Field::Exec)),
+            );
+    }
+    if d.ty == Type::Program {
+        let workdir_buttons = widget::row::with_capacity(2)
+            .spacing(space.space_xxs)
+            .push(pick(fl!("pick-folder"), PickTarget::Workdir))
+            .push_maybe(d.workdir.is_some().then(|| {
+                widget::button::standard(fl!("reset")).on_press(Message::Form(Field::ClearWorkdir))
+            }));
+        col = col
+            .push(check(fl!("terminal"), d.terminal, Field::Terminal))
+            .push(widget::text::heading(fl!("workdir")))
+            .push(widget::text::body(path_text(
+                d.workdir.as_deref(),
+                fl!("workdir-none"),
+            )))
+            .push(workdir_buttons);
+    }
+    if new {
+        col = col
+            .push(check(fl!("check-desktop"), d.desktop, Field::Desktop))
+            .push_maybe(
+                d.menu_shown()
+                    .then(|| check(fl!("check-menu"), d.menu, Field::Menu)),
+            );
+    }
+    if d.menu && d.menu_shown() {
+        col = col.push(widget::settings::item(
+            fl!("category"),
+            widget::dropdown(categories, d.category_index(), |i| {
+                Message::Form(Field::Category(i))
+            }),
+        ));
+    }
+    col = col.push_maybe(d.error.clone().map(warning));
+    let save = d.plan(Overwrite::Never).is_some() && !busy;
+    widget::dialog()
+        .title(if new {
+            fl!("new-title")
+        } else {
+            fl!("edit-title")
+        })
+        .control(widget::scrollable(col).height(Length::Shrink))
+        .primary_action(
+            widget::button::suggested(fl!("save")).on_press_maybe(save.then_some(Message::Submit)),
+        )
+        .secondary_action(widget::button::standard(fl!("cancel")).on_press(Message::CloseDialog))
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn managed(path: &str, location: Location) -> Managed {
+        Managed {
+            path: path.into(),
+            location,
+            name: "x".into(),
+            icon: None,
+            source: None,
+            appimage: false,
+            exec_target: None,
+        }
+    }
+
+    #[test]
+    fn name_from_strips_appimage_suffix_only_for_appimages() {
+        let p = Path::new("/h/Downloads/Krita-5.2.AppImage");
+        assert_eq!(name_from(p, Type::AppImage), "Krita-5.2");
+        assert_eq!(
+            name_from(Path::new("/h/x/tool.appimage"), Type::AppImage),
+            "tool"
+        );
+        assert_eq!(name_from(p, Type::Open), "Krita-5.2.AppImage");
+        assert_eq!(
+            name_from(Path::new("/h/bin/backup.sh"), Type::Program),
+            "backup.sh"
+        );
+    }
+
+    #[test]
+    fn defaults_per_type() {
+        let a = Draft::new(Type::AppImage);
+        assert!(a.desktop && a.menu && a.menu_shown());
+        assert_eq!(a.placement, Placement::InPlace);
+        let p = Draft::new(Type::Program);
+        assert!(p.desktop && !p.menu && p.menu_shown());
+        for t in [Type::Open, Type::Url] {
+            let d = Draft::new(t);
+            assert!(d.desktop && !d.menu && !d.menu_shown());
+        }
+    }
+
+    #[test]
+    fn switching_type_reapplies_defaults() {
+        let mut d = Draft::new(Type::Program);
+        d.update(Field::Menu(true));
+        d.update(Field::Desktop(false));
+        d.update(Field::Type(0));
+        assert_eq!(d.ty, Type::AppImage);
+        assert!(d.desktop && d.menu);
+        d.update(Field::Type(3));
+        assert_eq!(d.ty, Type::Url);
+        assert!(d.desktop && !d.menu);
+    }
+
+    #[test]
+    fn type_is_fixed_when_editing() {
+        let e = NewEntry {
+            kind: Kind::Url("https://a.example".into()),
+            name: "A".into(),
+            comment: Some("c".into()),
+            icon: None,
+            categories: vec!["Office".into()],
+            terminal: false,
+            workdir: None,
+        };
+        let mut d = Draft::edit(
+            e.clone(),
+            vec![managed("/h/Desktop/aliadesk-a.desktop", Location::Desktop)],
+        );
+        assert_eq!(d.ty, Type::Url);
+        assert_eq!(d.url, "https://a.example");
+        assert!(d.desktop && !d.menu);
+        d.update(Field::Type(0));
+        assert_eq!(d.ty, Type::Url);
+        assert_eq!(d.entry(), Some(e));
+    }
+
+    #[test]
+    fn picking_suggests_a_name_until_the_user_types_one() {
+        let mut d = Draft::new(Type::AppImage);
+        d.set_path(PickTarget::File, "/h/a/One.AppImage".into());
+        assert_eq!(d.name, "One");
+        d.set_path(PickTarget::File, "/h/a/Two.AppImage".into());
+        assert_eq!(d.name, "Two");
+        d.update(Field::Name("Mine".into()));
+        d.set_path(PickTarget::File, "/h/a/Three.AppImage".into());
+        assert_eq!(d.name, "Mine");
+        assert_eq!(d.file.as_deref(), Some(Path::new("/h/a/Three.AppImage")));
+        d.set_path(PickTarget::Icon, "/h/i.png".into());
+        assert_eq!(d.icon.as_deref(), Some("/h/i.png"));
+        d.set_path(PickTarget::Workdir, "/h/w".into());
+        assert_eq!(d.workdir.as_deref(), Some(Path::new("/h/w")));
+    }
+
+    #[test]
+    fn stale_probe_results_are_ignored() {
+        let mut d = Draft::new(Type::AppImage);
+        d.set_path(PickTarget::File, "/h/new.AppImage".into());
+        d.update(Field::Probed(
+            Some("/h/old.AppImage".into()),
+            None,
+            true,
+            true,
+        ));
+        assert!(!d.needs_exec && !d.icon_warning);
+        d.update(Field::Probed(
+            Some("/h/new.AppImage".into()),
+            None,
+            true,
+            true,
+        ));
+        assert!(d.needs_exec && d.icon_warning);
+    }
+
+    #[test]
+    fn categories_via_dropdown() {
+        let mut d = Draft::new(Type::AppImage);
+        assert_eq!(d.category_index(), Some(0));
+        d.update(Field::Category(13));
+        assert_eq!(d.categories, vec!["Utility".to_owned()]);
+        assert_eq!(d.category_index(), Some(13));
+        d.update(Field::Category(0));
+        assert!(d.categories.is_empty());
+        d.categories = vec!["Office".into(), "Utility".into()];
+        assert_eq!(d.category_index(), None);
+    }
+
+    #[test]
+    fn save_needs_name_target_and_an_entry() {
+        let mut d = Draft::new(Type::Program);
+        assert!(d.plan(Overwrite::Never).is_none(), "no file");
+        d.set_path(PickTarget::File, "/h/bin/run.sh".into());
+        assert!(d.plan(Overwrite::Never).is_some());
+        d.update(Field::Name("  ".into()));
+        assert!(d.plan(Overwrite::Never).is_none(), "blank name");
+        d.update(Field::Name("Run".into()));
+        d.update(Field::Desktop(false));
+        assert!(
+            d.plan(Overwrite::Never).is_none(),
+            "neither desktop nor menu"
+        );
+        d.update(Field::Menu(true));
+        assert!(d.plan(Overwrite::Never).is_some());
+    }
+
+    #[test]
+    fn url_is_validated_live() {
+        let mut d = Draft::new(Type::Url);
+        d.update(Field::Name("Docs".into()));
+        assert!(!d.url_invalid(), "empty field shows no error");
+        assert!(d.plan(Overwrite::Never).is_none());
+        d.update(Field::Url("ftp://x".into()));
+        assert!(d.url_invalid());
+        assert!(d.plan(Overwrite::Never).is_none());
+        d.update(Field::Url("https://docs.example/x".into()));
+        assert!(!d.url_invalid());
+        let Some(Plan::Create(e, true, false)) = d.plan(Overwrite::Never) else {
+            panic!("expected a desktop-only create");
+        };
+        assert_eq!(e.kind, Kind::Url("https://docs.example/x".into()));
+    }
+
+    #[test]
+    fn file_and_url_never_get_a_menu_entry() {
+        let mut d = Draft::new(Type::Open);
+        d.set_path(PickTarget::Folder, "/h/Docs".into());
+        d.menu = true; // left over, the checkbox is hidden for this type
+        let Some(Plan::Create(e, true, false)) = d.plan(Overwrite::Never) else {
+            panic!("expected a desktop-only create");
+        };
+        assert_eq!(e.kind, Kind::Open("/h/Docs".into()));
+        assert_eq!(e.name, "Docs");
+        d.update(Field::Desktop(false));
+        assert!(d.plan(Overwrite::Never).is_none());
+    }
+
+    #[test]
+    fn program_entry_keeps_terminal_and_workdir() {
+        let mut d = Draft::new(Type::Program);
+        d.set_path(PickTarget::File, "/h/bin/run.sh".into());
+        d.set_path(PickTarget::Workdir, "/h/work".into());
+        d.update(Field::Terminal(true));
+        let e = d.entry().unwrap();
+        assert_eq!(e.kind, Kind::Executable("/h/bin/run.sh".into()));
+        assert!(e.terminal);
+        assert_eq!(e.workdir.as_deref(), Some(Path::new("/h/work")));
+        d.update(Field::ClearWorkdir);
+        assert_eq!(d.entry().unwrap().workdir, None);
+        // terminal and workdir belong to programs only
+        let mut u = Draft::new(Type::Url);
+        u.terminal = true;
+        u.workdir = Some("/h".into());
+        u.update(Field::Url("https://a.example".into()));
+        u.update(Field::Name("A".into()));
+        let e = u.entry().unwrap();
+        assert!(!e.terminal && e.workdir.is_none());
+    }
+
+    #[test]
+    fn appimage_import_options() {
+        let mut d = Draft::new(Type::AppImage);
+        d.set_path(PickTarget::File, "/h/Downloads/Tool.AppImage".into());
+        d.update(Field::Placement(Placement::Copy));
+        d.update(Field::Category(4));
+        d.update(Field::Menu(false));
+        // not offered (file is executable): never chmod
+        let Some(Plan::Import(src, o)) = d.plan(Overwrite::Never) else {
+            panic!("expected an import");
+        };
+        assert_eq!(src, PathBuf::from("/h/Downloads/Tool.AppImage"));
+        assert_eq!(o.placement, Placement::Copy);
+        assert!(!o.make_executable && o.desktop && !o.menu);
+        assert_eq!(o.name, "Tool");
+        assert_eq!(o.categories, vec!["Development".to_owned()]);
+        assert_eq!(o.overwrite_appimage, Overwrite::Never);
+        // offered and checked by default
+        let file = d.file.clone();
+        d.update(Field::Probed(file, None, true, false));
+        let Some(Plan::Import(_, o)) = d.plan(Overwrite::Confirmed) else {
+            panic!("expected an import");
+        };
+        assert!(o.make_executable);
+        assert_eq!(o.overwrite_appimage, Overwrite::Confirmed);
+        d.update(Field::Exec(false));
+        let Some(Plan::Import(_, o)) = d.plan(Overwrite::Never) else {
+            panic!("expected an import");
+        };
+        assert!(!o.make_executable);
+    }
+
+    #[test]
+    fn edit_updates_every_carried_file() {
+        let ms = vec![
+            managed(
+                "/h/.local/share/applications/aliadesk-t.desktop",
+                Location::Menu,
+            ),
+            managed("/h/Desktop/aliadesk-t.desktop", Location::Desktop),
+        ];
+        let e = NewEntry {
+            kind: Kind::AppImage("/h/Applications/T.AppImage".into()),
+            name: "T".into(),
+            comment: None,
+            icon: Some("/h/t.png".into()),
+            categories: vec![],
+            terminal: false,
+            workdir: None,
+        };
+        let mut d = Draft::edit(e, ms.clone());
+        assert!(d.desktop && d.menu);
+        d.update(Field::Name("T2".into()));
+        d.update(Field::ClearIcon);
+        let Some(Plan::Update(got, e)) = d.plan(Overwrite::Never) else {
+            panic!("expected an update");
+        };
+        assert_eq!(got, ms);
+        assert_eq!(e.name, "T2");
+        assert_eq!(e.icon, None);
+        assert_eq!(e.kind, Kind::AppImage("/h/Applications/T.AppImage".into()));
+    }
+
+    #[test]
+    fn every_dialog_view_builds() {
+        let labels: Vec<String> = (0..14).map(|i| i.to_string()).collect();
+        for ty in Type::ALL {
+            let mut d = Draft::new(ty);
+            d.needs_exec = true;
+            d.icon_warning = true;
+            d.error = Some("e".into());
+            d.url = "x".into();
+            let _ = view(&d, &labels[..4], &labels, false);
+            d.edit = Some(vec![managed("/h/Desktop/a.desktop", Location::Desktop)]);
+            let _ = view(&d, &labels[..4], &labels, true);
+        }
+        let row = super::super::list::Row {
+            app: crate::core::entry::AppEntry {
+                id: "a".into(),
+                name: "A".into(),
+                comment: None,
+                icon: None,
+                format: crate::core::entry::Format::AppImage,
+                hidden: false,
+                path: "/h/a.desktop".into(),
+            },
+            icon: "x".into(),
+            own: true,
+            menu: Some(managed("/h/m.desktop", Location::Menu)),
+            desktop: None,
+        };
+        use super::super::manage_dialog::{Manage, view as manage};
+        let _ = manage(&Manage::Remove(Box::new(row.clone())), false);
+        let _ = manage(
+            &Manage::AppImage(Box::new(row), "/h/a.AppImage".into()),
+            false,
+        );
+        let _ = manage(&Manage::Everything("/h/a.AppImage".into()), true);
+        let cfg = super::super::config::Config::default();
+        let found = vec![PathBuf::from("/h/Applications/x.AppImage")];
+        let _ = super::super::settings::view(&cfg, Some(&found));
+        let _ = super::super::settings::view(&cfg, Some(&[]));
+    }
+}

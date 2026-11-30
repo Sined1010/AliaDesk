@@ -2,22 +2,38 @@
 
 use super::config::Config;
 use super::list::{self, Row};
+use super::manage_dialog::{self, Manage};
+use super::new_dialog::{self, Draft, Field, PickTarget, Plan, Type};
+use super::settings::{self, appimage_dir};
+use crate::core::appimage::{self, RemoveScope, Removed};
+use crate::core::entry::NewEntry;
 use crate::core::error::{self, CoreError};
 use crate::core::filter::{self, Filter};
 use crate::core::fsops::Overwrite;
-use crate::core::icons::icon_or_fallback;
-use crate::core::integration::{self, DesktopStatus};
+use crate::core::generator::CATEGORIES;
+use crate::core::icons::{IconCheck, check_icon, icon_or_fallback};
+use crate::core::integration::{self, DesktopStatus, Managed};
 use crate::core::paths::XdgDirs;
 use crate::core::scanner;
 use crate::fl;
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
+use cosmic::dialog::file_chooser::{self, FileFilter};
 use cosmic::iced::{Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget::{
     self, segmented_button,
     toaster::{Toast, ToastId, Toasts},
 };
-use std::{path::PathBuf, sync::Arc};
+use std::os::unix::fs::PermissionsExt;
+use std::{io, path::PathBuf, sync::Arc};
+
+/// The one dialog slot.
+enum Dialog {
+    /// App id and existing path waiting for the overwrite confirmation of a desktop link.
+    Overwrite(String, PathBuf),
+    Form(Box<Draft>),
+    Manage(Manage),
+}
 
 pub struct AppModel {
     core: cosmic::Core,
@@ -32,8 +48,14 @@ pub struct AppModel {
     status: Option<DesktopStatus>,
     /// A scan or file operation is running.
     busy: bool,
-    /// App id and existing path waiting for the overwrite confirmation.
-    confirm: Option<(String, PathBuf)>,
+    dialog: Option<Dialog>,
+    /// Which field the open file chooser fills.
+    picking: Option<PickTarget>,
+    /// Result of the last folder scan; `None` until the user scans.
+    scan: Option<Vec<PathBuf>>,
+    /// Dropdown labels, built once because the dropdown borrows them.
+    type_labels: Vec<String>,
+    category_labels: Vec<String>,
     toasts: Toasts<Message>,
 }
 
@@ -44,11 +66,33 @@ pub enum Message {
     Toggle(String, bool),
     ConfirmOverwrite(bool),
     Reload,
-    Loaded(Vec<Row>, DesktopStatus),
+    Loaded(Result<(Vec<Row>, DesktopStatus), Arc<CoreError>>),
     /// A file operation finished; with an app id, `Exists` asks to overwrite.
     Done(Option<String>, Result<(), Arc<CoreError>>),
     UpdateConfig(Config),
     CloseToast(ToastId),
+    OpenNew,
+    /// Edit the own row with this app id.
+    Edit(String),
+    Opened(Vec<Managed>, Result<NewEntry, Arc<CoreError>>),
+    Form(Field),
+    PickFile(PickTarget),
+    Picked(Option<PathBuf>),
+    PickFailed,
+    Submit,
+    Saved(Result<(), Arc<CoreError>>),
+    /// Remove the own row with this app id.
+    OpenManage(String),
+    RemoveAppImage(RemoveScope),
+    ConfirmRemove,
+    RemovedAppImage(Result<Removed, Arc<CoreError>>),
+    CloseDialog,
+    ToggleSettings,
+    SetShowHidden(bool),
+    ScanAppImages,
+    Scanned(Vec<PathBuf>),
+    /// Open the form for an AppImage found by the scan.
+    Integrate(PathBuf),
 }
 
 impl cosmic::Application for AppModel {
@@ -92,42 +136,69 @@ impl cosmic::Application for AppModel {
             query: String::new(),
             status: None,
             busy: true,
-            confirm: None,
+            dialog: None,
+            picking: None,
+            scan: None,
+            type_labels: Type::ALL.into_iter().map(type_label).collect(),
+            category_labels: std::iter::once(fl!("category-none"))
+                .chain(CATEGORIES.into_iter().map(category_label))
+                .collect(),
             toasts: Toasts::new(Message::CloseToast),
         };
         let title = app.update_title();
         (app, Task::batch([title, load()]))
     }
 
-    fn header_end(&self) -> Vec<Element<'_, Self::Message>> {
-        let button = widget::button::icon(widget::icon::from_name("view-refresh-symbolic"))
-            .on_press_maybe((!self.busy).then_some(Message::Reload));
+    fn header_start(&self) -> Vec<Element<'_, Self::Message>> {
         vec![
-            widget::tooltip(
-                button,
-                widget::text(fl!("reload")),
-                widget::tooltip::Position::Bottom,
-            )
-            .into(),
+            widget::button::suggested(fl!("new-button"))
+                .on_press(Message::OpenNew)
+                .into(),
         ]
     }
 
+    fn header_end(&self) -> Vec<Element<'_, Self::Message>> {
+        let tip = |icon: &'static str, text: String, msg: Option<Message>| {
+            widget::tooltip(
+                widget::button::icon(widget::icon::from_name(icon)).on_press_maybe(msg),
+                widget::text(text),
+                widget::tooltip::Position::Bottom,
+            )
+            .into()
+        };
+        vec![
+            tip(
+                "view-refresh-symbolic",
+                fl!("reload"),
+                (!self.busy).then_some(Message::Reload),
+            ),
+            tip(
+                "open-menu-symbolic",
+                fl!("settings"),
+                Some(Message::ToggleSettings),
+            ),
+        ]
+    }
+
+    fn context_drawer(&self) -> Option<cosmic::app::ContextDrawer<'_, Self::Message>> {
+        self.core.window.show_context.then(|| {
+            cosmic::app::context_drawer(
+                settings::view(&self.config, self.scan.as_deref()),
+                Message::ToggleSettings,
+            )
+            .title(fl!("settings"))
+        })
+    }
+
     fn dialog(&self) -> Option<Element<'_, Self::Message>> {
-        let (_, path) = self.confirm.as_ref()?;
-        Some(
-            widget::dialog()
-                .title(fl!("overwrite-title"))
-                .body(fl!("overwrite-body", path = path.display().to_string()))
-                .primary_action(
-                    widget::button::destructive(fl!("overwrite-confirm"))
-                        .on_press(Message::ConfirmOverwrite(true)),
-                )
-                .secondary_action(
-                    widget::button::standard(fl!("cancel"))
-                        .on_press(Message::ConfirmOverwrite(false)),
-                )
-                .into(),
-        )
+        Some(match self.dialog.as_ref()? {
+            Dialog::Overwrite(_, path) => overwrite_dialog(path),
+            Dialog::Form(d) => match &d.overwrite {
+                Some(path) => overwrite_dialog(path),
+                None => new_dialog::view(d, &self.type_labels, &self.category_labels, self.busy),
+            },
+            Dialog::Manage(m) => manage_dialog::view(m, self.busy),
+        })
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
@@ -161,7 +232,9 @@ impl cosmic::Application for AppModel {
         } else {
             visible
                 .into_iter()
-                .fold(widget::list_column(), |c, r| c.add(list::view(r, enabled)))
+                .fold(widget::list_column(), |c, r| {
+                    c.add(list::view(r, enabled, !self.busy))
+                })
                 .apply(widget::scrollable)
                 .height(Length::Fill)
                 .into()
@@ -222,41 +295,196 @@ impl cosmic::Application for AppModel {
                 return load();
             }
             Message::Reload => {}
-            Message::Loaded(rows, status) => {
+            Message::Loaded(Ok((rows, status))) => {
                 self.rows = rows;
                 self.status = Some(status);
                 self.busy = false;
             }
+            Message::Loaded(Err(e)) => {
+                self.busy = false;
+                return self.toast(error_text(&e));
+            }
             Message::Toggle(id, on) => return self.toggle(id, on),
-            Message::ConfirmOverwrite(yes) => {
-                if let Some((id, _)) = self.confirm.take()
-                    && yes
-                    && let Some(row) = self.row(&id)
-                {
+            Message::ConfirmOverwrite(yes) => match self.dialog.take() {
+                Some(Dialog::Overwrite(id, _)) => {
+                    if yes && let Some(row) = self.row(&id) {
+                        self.busy = true;
+                        return op(None, move |d| {
+                            integration::link_app(d, &row.app, Overwrite::Confirmed).map(drop)
+                        });
+                    }
+                }
+                Some(Dialog::Form(mut d)) => {
+                    let retry = d.overwrite.take().is_some() && yes;
+                    self.dialog = Some(Dialog::Form(d));
+                    if retry {
+                        return self.submit(Overwrite::Confirmed);
+                    }
+                }
+                other => self.dialog = other,
+            },
+            Message::Done(confirm, result) => return self.done(confirm, result),
+            Message::CloseToast(id) => self.toasts.remove(id),
+            Message::OpenNew => {
+                self.dialog = Some(Dialog::Form(Box::new(Draft::new(Type::AppImage))))
+            }
+            Message::Edit(id) => {
+                let Some(row) = self.row(&id).filter(|r| r.own) else {
+                    return Task::none();
+                };
+                let ms: Vec<Managed> = row.menu.into_iter().chain(row.desktop).collect();
+                let Some(first) = ms.first().cloned() else {
+                    return Task::none();
+                };
+                return blocking(
+                    move |_| integration::load(&first),
+                    move |r| Message::Opened(ms, r),
+                );
+            }
+            Message::Opened(ms, Ok(e)) => {
+                let d = Draft::edit(e, ms);
+                let probe = probe(&d);
+                self.dialog = Some(Dialog::Form(Box::new(d)));
+                return probe;
+            }
+            Message::Opened(_, Err(e)) => return self.toast(error_text(&e)),
+            Message::Form(f) => {
+                if let Some(Dialog::Form(d)) = &mut self.dialog {
+                    d.update(f);
+                }
+            }
+            Message::PickFile(t) => {
+                self.picking = Some(t);
+                return pick(t);
+            }
+            Message::Picked(p) => {
+                let (Some(t), Some(p)) = (self.picking.take(), p) else {
+                    return Task::none();
+                };
+                if t == PickTarget::AppImageDir {
+                    match &self.config_handle {
+                        Some(h) => {
+                            let _ = self.config.set_appimage_dir(h, Some(p)); // nothing to show if it fails
+                        }
+                        None => self.config.appimage_dir = Some(p),
+                    }
+                    self.scan = None;
+                } else if let Some(Dialog::Form(d)) = &mut self.dialog {
+                    d.set_path(t, p);
+                    return probe(d);
+                }
+            }
+            Message::PickFailed => {
+                self.picking = None;
+                return self.report(fl!("pick-failed"));
+            }
+            Message::Submit => return self.submit(Overwrite::Never),
+            Message::Saved(result) => {
+                match result {
+                    Ok(()) => {
+                        self.dialog = None;
+                        self.scan = None;
+                    }
+                    Err(e) => {
+                        // Only the AppImage file itself can exist (entries get a free name), and
+                        // import checks that before writing anything: no reload, so the retry is
+                        // not blocked by `busy`.
+                        if let (Some(Dialog::Form(d)), CoreError::Exists(p)) =
+                            (&mut self.dialog, &*e)
+                        {
+                            d.overwrite = Some(p.clone());
+                            self.busy = false;
+                            return Task::none();
+                        }
+                        // in the form if it is still open, else (cancelled meanwhile) as a toast
+                        let note = self.report(error_text(&e));
+                        return Task::batch([note, load()]);
+                    }
+                }
+                // errors reload too (above): an update may have written one of two files
+                return load();
+            }
+            Message::OpenManage(id) => {
+                let Some(row) = self.row(&id).filter(|r| r.own) else {
+                    return Task::none();
+                };
+                let target = row
+                    .menu
+                    .as_ref()
+                    .or(row.desktop.as_ref())
+                    .filter(|m| m.appimage)
+                    .and_then(|m| m.exec_target.clone());
+                self.dialog = Some(Dialog::Manage(match target {
+                    Some(t) => Manage::AppImage(Box::new(row), t),
+                    None => Manage::Remove(Box::new(row)),
+                }));
+            }
+            Message::RemoveAppImage(scope) => match self.dialog.take() {
+                Some(Dialog::Manage(Manage::AppImage(_, t))) => match scope {
+                    RemoveScope::MenuOnly => return self.remove_appimage(t, scope),
+                    RemoveScope::Everything => {
+                        self.dialog = Some(Dialog::Manage(Manage::Everything(t)));
+                    }
+                },
+                other => self.dialog = other,
+            },
+            Message::ConfirmRemove if !self.busy => match self.dialog.take() {
+                Some(Dialog::Manage(Manage::Remove(row))) => {
                     self.busy = true;
-                    return op(None, move |d| {
-                        integration::link_app(d, &row.app, Overwrite::Confirmed).map(drop)
+                    return op(None, move |_| {
+                        row.menu
+                            .iter()
+                            .chain(&row.desktop)
+                            .try_for_each(integration::remove)
                     });
                 }
-            }
-            Message::Done(confirm, result) => {
-                if let (Some(id), Err(e)) = (confirm, &result)
-                    && let CoreError::Exists(path) = &**e
-                {
-                    self.busy = false;
-                    self.confirm = Some((id, path.clone()));
-                    return Task::none();
+                Some(Dialog::Manage(Manage::Everything(t))) => {
+                    return self.remove_appimage(t, RemoveScope::Everything);
                 }
-                let toast = match result {
-                    Ok(()) => Task::none(),
-                    Err(e) => self
-                        .toasts
-                        .push(Toast::new(error_text(&e)))
-                        .map(cosmic::Action::App),
+                other => self.dialog = other,
+            },
+            Message::ConfirmRemove => {}
+            Message::RemovedAppImage(result) => {
+                let kept = result.as_ref().ok().and_then(|r| r.kept_file.clone());
+                let note = match kept {
+                    Some(p) => self.toast(fl!("kept-file", path = p.display().to_string())),
+                    None => Task::none(),
                 };
-                return Task::batch([toast, load()]);
+                return Task::batch([note, self.done(None, result.map(drop))]);
             }
-            Message::CloseToast(id) => self.toasts.remove(id),
+            Message::CloseDialog => self.dialog = None,
+            Message::ToggleSettings => {
+                let show = !self.core.window.show_context;
+                self.set_show_context(show);
+            }
+            Message::SetShowHidden(on) => match &self.config_handle {
+                Some(h) => {
+                    let _ = self.config.set_show_hidden(h, on); // nothing to show if it fails
+                }
+                None => self.config.show_hidden = on,
+            },
+            Message::ScanAppImages => {
+                let dir = self.config.appimage_dir.clone();
+                return blocking(
+                    move |d| {
+                        let dir = appimage_dir(dir.as_deref(), &d.home);
+                        Ok(appimage::scan_unintegrated(
+                            &dir,
+                            &integration::list_managed(d),
+                        ))
+                    },
+                    |r| Message::Scanned(r.unwrap_or_default()),
+                );
+            }
+            Message::Scanned(found) => self.scan = Some(found),
+            Message::Integrate(p) => {
+                // already in the AppImage folder: the default placement (in place) fits
+                let mut d = Draft::new(Type::AppImage);
+                d.set_path(PickTarget::File, p);
+                let probe = probe(&d);
+                self.dialog = Some(Dialog::Form(Box::new(d)));
+                return probe;
+            }
         }
         Task::none()
     }
@@ -277,6 +505,81 @@ impl AppModel {
             .unwrap_or_default()
     }
 
+    fn toast(&mut self, text: String) -> Task<cosmic::Action<Message>> {
+        self.toasts.push(Toast::new(text)).map(cosmic::Action::App)
+    }
+
+    /// Inside the form the error is shown there, since a toast would sit behind the dialog.
+    fn report(&mut self, text: String) -> Task<cosmic::Action<Message>> {
+        match &mut self.dialog {
+            Some(Dialog::Form(d)) => {
+                d.error = Some(text);
+                Task::none()
+            }
+            _ => self.toast(text),
+        }
+    }
+
+    fn done(
+        &mut self,
+        confirm: Option<String>,
+        result: Result<(), Arc<CoreError>>,
+    ) -> Task<cosmic::Action<Message>> {
+        if let (Some(id), Err(e)) = (confirm, &result)
+            && let CoreError::Exists(path) = &**e
+        {
+            self.busy = false;
+            self.dialog = Some(Dialog::Overwrite(id, path.clone()));
+            return Task::none();
+        }
+        let toast = match result {
+            Ok(()) => Task::none(),
+            Err(e) => self.toast(error_text(&e)),
+        };
+        Task::batch([toast, load()])
+    }
+
+    fn submit(&mut self, ow: Overwrite) -> Task<cosmic::Action<Message>> {
+        if self.busy {
+            return Task::none();
+        }
+        let Some(Dialog::Form(d)) = &mut self.dialog else {
+            return Task::none();
+        };
+        let Some(plan) = d.plan(ow) else {
+            return Task::none();
+        };
+        d.error = None;
+        self.busy = true;
+        let dir = self.config.appimage_dir.clone();
+        blocking(
+            move |dirs| match plan {
+                Plan::Update(ms, e) => ms.iter().try_for_each(|m| integration::update(m, &e)),
+                Plan::Import(src, o) => {
+                    let dir = appimage_dir(dir.as_deref(), &dirs.home);
+                    appimage::import(dirs, &dir, &src, &o).map(drop)
+                }
+                Plan::Create(e, desktop, menu) => {
+                    integration::create(dirs, &e, desktop, menu).map(drop)
+                }
+            },
+            Message::Saved,
+        )
+    }
+
+    fn remove_appimage(
+        &mut self,
+        target: PathBuf,
+        scope: RemoveScope,
+    ) -> Task<cosmic::Action<Message>> {
+        self.busy = true;
+        let dir = self.config.appimage_dir.clone();
+        blocking(
+            move |d| appimage::remove(d, &appimage_dir(dir.as_deref(), &d.home), &target, scope),
+            Message::RemovedAppImage,
+        )
+    }
+
     fn row(&self, id: &str) -> Option<Row> {
         self.rows.iter().find(|r| r.app.id == id).cloned()
     }
@@ -295,7 +598,7 @@ impl AppModel {
             }),
             (false, false, ..) => op(None, move |d| integration::unlink_app(d, &id)),
             (true, false, _, Some(desk)) => op(None, move |_| integration::remove(&desk)),
-            (true, true, Some(menu), _) => op(None, move |d| {
+            (true, true, Some(menu), None) => op(None, move |d| {
                 integration::create(d, &integration::load(&menu)?, true, false).map(drop)
             }),
             _ => return Task::none(),
@@ -307,16 +610,16 @@ impl AppModel {
 
 /// Runs blocking file work off the UI thread with fresh XDG dirs.
 fn blocking<T: Send + 'static>(
-    work: impl FnOnce(&XdgDirs) -> T + Send + 'static,
-    done: impl FnOnce(T) -> Message + Send + 'static,
+    work: impl FnOnce(&XdgDirs) -> error::Result<T> + Send + 'static,
+    done: impl FnOnce(Result<T, Arc<CoreError>>) -> Message + Send + 'static,
 ) -> Task<cosmic::Action<Message>> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || work(&XdgDirs::from_env()))
                 .await
-                .expect("file task panicked")
+                .unwrap_or_else(|_| Err(CoreError::Io(io::Error::other("file task failed"))))
         },
-        move |v| cosmic::Action::App(done(v)),
+        move |r| cosmic::Action::App(done(r.map_err(Arc::new))),
     )
 }
 
@@ -326,9 +629,9 @@ fn load() -> Task<cosmic::Action<Message>> {
             let locales = freedesktop_desktop_entry::get_languages_from_env();
             let managed = integration::list_managed(dirs);
             let rows = list::build(scanner::scan(dirs, &locales), &managed, icon_or_fallback);
-            (rows, integration::desktop_status(dirs))
+            Ok((rows, integration::desktop_status(dirs)))
         },
-        |(rows, status)| Message::Loaded(rows, status),
+        Message::Loaded,
     )
 }
 
@@ -336,7 +639,106 @@ fn op(
     confirm: Option<String>,
     work: impl FnOnce(&XdgDirs) -> error::Result<()> + Send + 'static,
 ) -> Task<cosmic::Action<Message>> {
-    blocking(work, move |r| Message::Done(confirm, r.map_err(Arc::new)))
+    blocking(work, move |r| Message::Done(confirm, r))
+}
+
+/// Background check of the form's file (execute bit) and icon (`check_icon`).
+fn probe(d: &Draft) -> Task<cosmic::Action<Message>> {
+    let (file, icon) = (d.file.clone(), d.icon.clone());
+    let (f, i) = (file.clone(), icon.clone());
+    blocking(
+        move |_| {
+            let needs_exec = f
+                .as_ref()
+                .and_then(|f| std::fs::metadata(f).ok())
+                .is_some_and(|m| m.permissions().mode() & 0o111 == 0);
+            let warn = i.as_deref().is_some_and(|i| {
+                matches!(
+                    check_icon(i),
+                    IconCheck::Unsupported(_) | IconCheck::Missing(_)
+                )
+            });
+            Ok((needs_exec, warn))
+        },
+        move |r| {
+            let (needs_exec, warn) = r.unwrap_or_default();
+            Message::Form(Field::Probed(file, icon, needs_exec, warn))
+        },
+    )
+}
+
+/// Opens the portal file chooser; the result goes to the field in `AppModel::picking`.
+fn pick(t: PickTarget) -> Task<cosmic::Action<Message>> {
+    let mut dialog = file_chooser::open::Dialog::new().title(fl!("pick-title"));
+    if t == PickTarget::Icon {
+        dialog = dialog.filter(
+            FileFilter::new(&fl!("icon-filter"))
+                .glob("*.svg")
+                .glob("*.png")
+                .glob("*.xpm"),
+        );
+    }
+    let folder = matches!(
+        t,
+        PickTarget::Folder | PickTarget::Workdir | PickTarget::AppImageDir
+    );
+    Task::perform(
+        async move {
+            let r = if folder {
+                dialog.open_folder().await
+            } else {
+                dialog.open_file().await
+            };
+            match r {
+                Ok(r) => Message::Picked(r.url().to_file_path().ok()),
+                Err(file_chooser::Error::Cancelled) => Message::Picked(None),
+                Err(_) => Message::PickFailed,
+            }
+        },
+        cosmic::Action::App,
+    )
+}
+
+fn overwrite_dialog(path: &std::path::Path) -> Element<'_, Message> {
+    widget::dialog()
+        .title(fl!("overwrite-title"))
+        .body(fl!("overwrite-body", path = path.display().to_string()))
+        .primary_action(
+            widget::button::destructive(fl!("overwrite-confirm"))
+                .on_press(Message::ConfirmOverwrite(true)),
+        )
+        .secondary_action(
+            widget::button::standard(fl!("cancel")).on_press(Message::ConfirmOverwrite(false)),
+        )
+        .into()
+}
+
+fn type_label(t: Type) -> String {
+    match t {
+        Type::AppImage => fl!("type-appimage"),
+        Type::Program => fl!("type-program"),
+        Type::Open => fl!("type-open"),
+        Type::Url => fl!("type-url"),
+    }
+}
+
+fn category_label(c: &str) -> String {
+    match c {
+        "AudioVideo" => fl!("cat-audiovideo"),
+        "Audio" => fl!("cat-audio"),
+        "Video" => fl!("cat-video"),
+        "Development" => fl!("cat-development"),
+        "Education" => fl!("cat-education"),
+        "Game" => fl!("cat-game"),
+        "Graphics" => fl!("cat-graphics"),
+        "Network" => fl!("cat-network"),
+        "Office" => fl!("cat-office"),
+        "Science" => fl!("cat-science"),
+        "Settings" => fl!("cat-settings"),
+        "System" => fl!("cat-system"),
+        "Utility" => fl!("cat-utility"),
+        other => other.to_owned(),
+    }
 }
 
 fn filter_label(f: Filter) -> String {

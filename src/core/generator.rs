@@ -9,7 +9,8 @@ use std::path::Path;
 
 pub const TERMINAL_WRAP: Option<&[&str]> = Some(&["cosmic-term", "-e"]);
 
-const CATEGORIES: [&str; 12] = [
+/// The allowed menu categories.
+pub const CATEGORIES: [&str; 13] = [
     "AudioVideo",
     "Audio",
     "Video",
@@ -22,6 +23,7 @@ const CATEGORIES: [&str; 12] = [
     "Science",
     "Settings",
     "System",
+    "Utility",
 ];
 
 fn utf8(p: &Path) -> Result<&str> {
@@ -33,11 +35,10 @@ pub fn render(e: &NewEntry) -> Result<String> {
     if e.name.trim().is_empty() {
         return Err(CoreError::Invalid("empty name".into()));
     }
-    // Utility is the only allowed category outside CATEGORIES (the 13th).
     if let Some(c) = e
         .categories
         .iter()
-        .find(|c| *c != "Utility" && !CATEGORIES.contains(&c.as_str()))
+        .find(|c| !CATEGORIES.contains(&c.as_str()))
     {
         return Err(CoreError::Invalid(format!("category {c}")));
     }

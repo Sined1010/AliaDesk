@@ -134,7 +134,6 @@ dependencies = [
 name = "aliadesk"
 version = "0.1.0"
 dependencies = [
- "ashpd",
  "cosmic-freedesktop-icons",
  "dirs",
  "freedesktop-desktop-entry",

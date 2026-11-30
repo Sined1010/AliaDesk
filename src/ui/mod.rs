@@ -4,6 +4,9 @@ mod app;
 pub mod config;
 pub mod i18n;
 mod list;
+mod manage_dialog;
+mod new_dialog;
+mod settings;
 
 /// Starts the window and runs the event loop.
 pub fn run() -> cosmic::iced::Result {
