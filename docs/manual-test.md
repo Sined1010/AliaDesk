@@ -35,7 +35,7 @@ Dieser Durchlauf prüft, was die automatischen Tests nicht können: Fenster, Kli
 ## Programme, Dateien, Links
 
 13. **Skript mit Terminal:** „+ Neu“ → **Programm oder Skript**, ein ausführbares Skript wählen, **„Im Terminal ausführen“** anhaken und speichern. Ein Doppelklick auf dem Desktop startet das Skript im COSMIC-Terminal.
-14. **Skript ohne Ausführungsrecht:** Ein Skript nach `chmod -x` wählen. Es erscheinen **„Ausführbar machen“** (nicht angehakt) und ein Hinweis, dass die Verknüpfung sonst nicht startet. Anhaken und speichern. Danach hat das Skript die Rechte 755 und startet per Doppelklick.
+14. **Skript ohne Ausführungsrecht:** Ein Skript nach `chmod -x` wählen. Es erscheinen **„Ausführbar machen“** (nicht angehakt) und ein Hinweis, dass die Verknüpfung sonst nicht startet. Anhaken und speichern. Danach hat das Skript zusätzlich das Ausführungsrecht (aus 644 wird 755, aus 600 wird 700) und startet per Doppelklick.
 15. **Programm im Menü:** Ein Skript wählen und **„COSMIC-App-Menü“** anhaken. Es erscheint die Kategorie-Auswahl, z. B. Zubehör. Nach dem Speichern steht der Eintrag im App-Menü.
 16. **Datei oder Ordner:** „+ Neu“ → **Datei oder Ordner** und einen Ordner wählen, z. B. `~/Dokumente`. Es gibt kein Menü-Häkchen. Ein Doppelklick auf dem Desktop öffnet den Ordner. Danach dasselbe mit einer PDF: Sie öffnet sich im PDF-Betrachter.
 17. **Web-Link:**

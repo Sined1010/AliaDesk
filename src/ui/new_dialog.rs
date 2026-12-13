@@ -82,10 +82,10 @@ pub enum Field {
 /// What Save does.
 #[derive(Debug, Clone)]
 pub enum Plan {
-    /// Carried files, entry, chmod 0o755 on the program first.
+    /// Carried files, entry, chmod +x on the program first.
     Update(Vec<Managed>, NewEntry, bool),
     Import(PathBuf, ImportOptions),
-    /// Entry, desktop, menu, chmod 0o755 on the program first.
+    /// Entry, desktop, menu, chmod +x on the program first.
     Create(NewEntry, bool, bool, bool),
 }
 

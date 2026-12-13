@@ -3,7 +3,10 @@
 use super::{
     entry::{Kind, NewEntry},
     error::{CoreError, Result},
-    fsops::{Overwrite, copy_into, ensure_dir, make_executable, move_into, reject_symlink},
+    fsops::{
+        Overwrite, add_exec, copy_into, ensure_dir, make_executable, move_into, open_as,
+        open_checked, reject_symlink,
+    },
     generator,
     integration::{self, DesktopStatus, Location, Managed},
     paths::XdgDirs,
@@ -18,12 +21,15 @@ use std::{
 
 /// ELF magic plus the AppImage type marker `AI\x01` / `AI\x02` at offset 8.
 pub fn is_appimage(path: &Path) -> Result<bool> {
-    reject_symlink(path)?;
+    Ok(has_magic(&open_checked(path)?.0))
+}
+
+fn has_magic(mut f: &fs::File) -> bool {
     let mut h = [0u8; 16];
-    if fs::File::open(path)?.read_exact(&mut h).is_err() {
-        return Ok(false); // shorter than 16 bytes
-    }
-    Ok(h[..4] == *b"\x7fELF" && matches!(&h[8..11], b"AI\x01" | b"AI\x02"))
+    // shorter than 16 bytes: not an AppImage
+    f.read_exact(&mut h).is_ok()
+        && h[..4] == *b"\x7fELF"
+        && matches!(&h[8..11], b"AI\x01" | b"AI\x02")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +64,9 @@ pub fn import(
     src: &Path,
     o: &ImportOptions,
 ) -> Result<Imported> {
-    if !is_appimage(src)? {
+    // Hold the checked file: InPlace works on this descriptor, never on the name again.
+    let (src_file, src_meta) = open_checked(src)?;
+    if !has_magic(&src_file) {
         return Err(CoreError::NotAppImage);
     }
     if !o.desktop && !o.menu {
@@ -89,7 +97,11 @@ pub fn import(
     };
     let provisional = match &file_name {
         Some(n) => appimage_dir.join(n),
-        None => fs::canonicalize(src)?,
+        None => {
+            let canon = fs::canonicalize(src)?;
+            open_as(&canon, &src_meta)?; // the launcher must point at the checked file
+            canon
+        }
     };
     generator::render(&entry(&provisional))?;
     let target = match file_name {
@@ -110,7 +122,10 @@ pub fn import(
     }
     let created = (|| {
         if o.make_executable {
-            make_executable(&target)?;
+            match o.placement {
+                Placement::InPlace => add_exec(&src_file, &src_meta)?,
+                _ => make_executable(&target)?,
+            }
         }
         integration::create(dirs, &entry, o.desktop, o.menu)
     })();
@@ -121,6 +136,13 @@ pub fn import(
         }),
         Err(e) => {
             rollback(o.placement, src, &target);
+            if o.placement == Placement::Move && fs::symlink_metadata(&target).is_ok() {
+                // could not move it back: say where the AppImage is
+                return Err(CoreError::Invalid(format!(
+                    "{e}; the AppImage was kept at {}",
+                    target.display()
+                )));
+            }
             Err(e)
         }
     }
@@ -141,11 +163,13 @@ pub fn planned_target(appimage_dir: &Path, src: &Path, p: Placement) -> Option<P
 fn rollback(p: Placement, src: &Path, target: &Path) {
     match p {
         Placement::InPlace => {}
-        Placement::Move if !src.exists() => {
+        // Never delete after a move: target may be the only copy. If the source name is
+        // taken meanwhile, the file stays at target.
+        Placement::Move => {
             let _ = move_into(target, src, Overwrite::Never);
         }
-        // src still exists: delete the copy unless it is the very same file
-        Placement::Move | Placement::Copy => {
+        // src still holds the data: delete the copy unless it is the very same file
+        Placement::Copy => {
             let same = matches!((fs::metadata(src), fs::metadata(target)),
                 (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino());
             if !same {
@@ -246,4 +270,29 @@ pub fn remove(
         }
     }
     Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// After a move whose later steps failed, someone re-created the source name:
+    /// the moved file must survive, never be deleted as a "copy".
+    #[test]
+    fn move_rollback_never_deletes_the_only_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("A.AppImage");
+        let target = d.path().join("apps/A.AppImage");
+        fs::create_dir(d.path().join("apps")).unwrap();
+        fs::write(&target, b"only copy").unwrap();
+        fs::write(&src, b"").unwrap(); // re-created by someone else
+        rollback(Placement::Move, &src, &target);
+        assert_eq!(fs::read(&target).unwrap(), b"only copy");
+        assert_eq!(fs::read(&src).unwrap(), b"");
+        // source name free: the file goes back
+        fs::remove_file(&src).unwrap();
+        rollback(Placement::Move, &src, &target);
+        assert_eq!(fs::read(&src).unwrap(), b"only copy");
+        assert!(!target.exists());
+    }
 }

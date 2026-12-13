@@ -8,7 +8,7 @@ use super::{
 use freedesktop_desktop_entry::DesktopEntry;
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind, Seek, SeekFrom, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -167,18 +167,32 @@ pub fn ensure_dir(dir: &Path, home: &Path) -> Result<PathBuf> {
 }
 
 pub fn copy_into(src: &Path, dst: &Path, ow: Overwrite) -> Result<()> {
+    let (f, m) = open_checked(src)?;
+    copy_from(&f, &m, dst, ow)
+}
+
+/// Copy from an already checked descriptor, so a renamed or swapped source name cannot
+/// redirect what is read.
+fn copy_from(src: &File, m: &fs::Metadata, dst: &Path, ow: Overwrite) -> Result<()> {
     // never carry setuid/setgid or group/other write (e.g. 0777 from an NTFS stick) along
-    let mode = reject_symlink(src)?.mode() & 0o755;
+    let mode = m.mode() & 0o755;
     publish(dst, mode, ow, |f| {
-        io::copy(&mut File::open(src)?, f).map(|_| ())
+        let mut r = src;
+        r.seek(SeekFrom::Start(0))?; // `publish` may fill twice
+        io::copy(&mut r, f).map(|_| ())
     })
 }
 
+/// Moves `src` into the folder of `dst`. Only a file owned by that folder's owner is moved
+/// as the same inode; anything else is copied, so the result never stays writable by its
+/// former owner.
 pub fn move_into(src: &Path, dst: &Path, ow: Overwrite) -> Result<()> {
+    let owner = fs::metadata(parent_of(dst))?.uid();
     move_with(
         src,
         dst,
         ow,
+        owner,
         |a, b| fs::hard_link(a, b),
         |a, b| fs::rename(a, b),
     )
@@ -188,67 +202,83 @@ pub(crate) fn move_with(
     src: &Path,
     dst: &Path,
     ow: Overwrite,
+    owner: u32,
     link: impl Fn(&Path, &Path) -> io::Result<()>,
     rename: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> Result<()> {
-    reject_symlink(src)?;
+    let (sf, m0) = open_checked(src)?;
+    let own = m0.uid() == owner;
+    // link(2) does not follow a swapped-in symlink, so check that the checked file landed
+    let landed = |p: &Path| {
+        fs::symlink_metadata(p)
+            .is_ok_and(|m| m.is_file() && m.dev() == m0.dev() && m.ino() == m0.ino())
+    };
+    let changed = || CoreError::UnsafePath(format!("changed while in use: {}", src.display()));
+    let fallback = |e: &io::Error| {
+        matches!(
+            e.kind(),
+            ErrorKind::CrossesDevices | ErrorKind::Unsupported | ErrorKind::PermissionDenied
+        )
+    };
     match ow {
-        Overwrite::Never => match link(src, dst) {
-            Ok(()) => sync_dir(parent_of(dst))?,
+        Overwrite::Never => match if own {
+            link(src, dst)
+        } else {
+            Err(ErrorKind::Unsupported.into())
+        } {
+            Ok(()) if landed(dst) => sync_dir(parent_of(dst))?,
+            Ok(()) => {
+                let _ = fs::remove_file(dst); // the link we just made
+                return Err(changed());
+            }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 return Err(CoreError::Exists(dst.to_path_buf()));
             }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::CrossesDevices
-                        | ErrorKind::Unsupported
-                        | ErrorKind::PermissionDenied
-                ) =>
+            Err(e) if fallback(&e) => copy_from(&sf, &m0, dst, Overwrite::Never)?,
+            Err(e) => return Err(e.into()),
+        },
+        Overwrite::Confirmed => {
+            // Stage beside dst: the old dst is only replaced once the staged file is checked
+            // and src is really gone. A dst that is a folder would make the final rename fail
+            // after src is deleted.
+            if fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) {
+                return Err(CoreError::Invalid(format!(
+                    "is a folder: {}",
+                    dst.display()
+                )));
+            }
+            let tmp = tmp_in(parent_of(dst));
+            match if own {
+                link(src, &tmp)
+            } else {
+                Err(ErrorKind::Unsupported.into())
+            } {
+                Ok(()) if landed(&tmp) => {}
+                Ok(()) => {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(changed());
+                }
+                Err(e) if fallback(&e) => copy_from(&sf, &m0, &tmp, Overwrite::Never)?,
+                Err(e) => return Err(e.into()),
+            }
+            let gone = fs::remove_file(src);
+            if let Err(e) = &gone
+                && fs::symlink_metadata(src).is_ok()
             {
-                copy_into(src, dst, Overwrite::Never)?;
+                let _ = fs::remove_file(&tmp); // src keeps the data, old dst untouched
+                return Err(io::Error::new(e.kind(), e.to_string()).into());
             }
-            Err(e) => return Err(e.into()),
-        },
-        Overwrite::Confirmed => match rename(src, dst) {
-            Ok(()) => {
-                sync_dir(parent_of(dst))?;
-                return tighten(dst);
+            if let Err(e) = rename(&tmp, dst) {
+                // src is gone: tmp holds the only copy, so it stays and the user learns where
+                return Err(CoreError::Invalid(format!(
+                    "{e}; the file was kept at {}",
+                    tmp.display()
+                )));
             }
-            Err(e) if e.kind() == ErrorKind::CrossesDevices => {
-                // Copy beside dst first: the old dst is only replaced once src is really gone.
-                // A dst that is a folder would make the final rename fail after src is deleted.
-                if fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) {
-                    return Err(CoreError::Invalid(format!(
-                        "is a folder: {}",
-                        dst.display()
-                    )));
-                }
-                let tmp = tmp_in(parent_of(dst));
-                copy_into(src, &tmp, Overwrite::Never)?;
-                let gone = fs::remove_file(src);
-                if let Err(e) = gone {
-                    if fs::symlink_metadata(src).is_ok() {
-                        let _ = fs::remove_file(&tmp); // src keeps the data, old dst untouched
-                        return Err(e.into());
-                    }
-                    // src vanished on its own: tmp is the only copy, publish it anyway
-                    rename(&tmp, dst)?;
-                    sync_dir(parent_of(dst))?;
-                    return Err(e.into());
-                }
-                if let Err(e) = rename(&tmp, dst) {
-                    // src is gone: tmp holds the only copy, so it stays and the user learns where
-                    return Err(CoreError::Invalid(format!(
-                        "{e}; the file was kept at {}",
-                        tmp.display()
-                    )));
-                }
-                sync_dir(parent_of(dst))?;
-                return tighten(dst);
-            }
-            Err(e) => return Err(e.into()),
-        },
+            sync_dir(parent_of(dst))?;
+            gone?; // src vanished on its own: dst is published, still report it
+            return tighten(dst);
+        }
     }
     // dst is new and complete, never src itself (same path fails as Exists).
     // If src stays (e.g. read-only medium), drop dst so no second copy is left behind;
@@ -264,9 +294,10 @@ pub(crate) fn move_with(
 
 /// A moved inode keeps its mode: trim it like `copy_into` does.
 fn tighten(p: &Path) -> Result<()> {
-    let m = reject_symlink(p)?.mode() & 0o7777;
+    let (f, m) = open_checked(p)?;
+    let m = m.mode() & 0o7777;
     if m & !0o755 != 0 {
-        fs::set_permissions(p, fs::Permissions::from_mode(m & 0o755))?;
+        f.set_permissions(fs::Permissions::from_mode(m & 0o755))?;
     }
     Ok(())
 }
@@ -289,13 +320,38 @@ pub fn reject_symlink(path: &Path) -> Result<fs::Metadata> {
     Ok(m)
 }
 
-/// chmod 0o755 on a regular file; symlinks are refused, so their target is never touched.
+/// Opens the regular file at `path` and checks it is the one `reject_symlink` saw, so a name
+/// swapped for a symlink (or another file) between check and use is refused.
+pub fn open_checked(path: &Path) -> Result<(File, fs::Metadata)> {
+    let before = reject_symlink(path)?;
+    open_as(path, &before)
+}
+
+/// shortcut: a name swapped for a FIFO after the check makes this open block; open with
+/// O_NONBLOCK once a libc dependency is acceptable.
+pub(crate) fn open_as(path: &Path, before: &fs::Metadata) -> Result<(File, fs::Metadata)> {
+    let f = File::open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file() || m.dev() != before.dev() || m.ino() != before.ino() {
+        return Err(CoreError::UnsafePath(format!(
+            "changed while in use: {}",
+            path.display()
+        )));
+    }
+    Ok((f, m))
+}
+
+/// Adds execute permission where read permission exists (0600 -> 0700, 0644 -> 0755),
+/// through the descriptor, so the file that was checked is the one that changes.
+pub(crate) fn add_exec(f: &File, m: &fs::Metadata) -> Result<()> {
+    let mode = m.mode() & 0o777;
+    Ok(f.set_permissions(fs::Permissions::from_mode(mode | ((mode & 0o444) >> 2)))?)
+}
+
+/// chmod +x on a regular file; symlinks are refused, so their target is never touched.
 pub fn make_executable(path: &Path) -> Result<()> {
-    reject_symlink(path)?;
-    Ok(fs::set_permissions(
-        path,
-        fs::Permissions::from_mode(0o755),
-    )?)
+    let (f, m) = open_checked(path)?;
+    add_exec(&f, &m)
 }
 
 /// Reads the marker with the same parser COSMIC uses, so both always agree.
@@ -402,20 +458,25 @@ mod tests {
         assert!(no_tmp_left(d.path()));
     }
 
+    fn uid_of(p: &Path) -> u32 {
+        fs::metadata(p).unwrap().uid()
+    }
+
+    fn exdev(_: &Path, _: &Path) -> io::Result<()> {
+        Err(io::Error::from(ErrorKind::CrossesDevices))
+    }
+
+    fn ren(a: &Path, b: &Path) -> io::Result<()> {
+        fs::rename(a, b)
+    }
+
     #[test]
     fn move_exdev_falls_back_to_copy() {
         let d = tempdir().unwrap();
         let s = d.path().join("s");
         let t = d.path().join("t");
         fs::write(&s, b"bytes").unwrap();
-        move_with(
-            &s,
-            &t,
-            Overwrite::Never,
-            |_, _| Err(io::Error::from(ErrorKind::CrossesDevices)),
-            |a, b| fs::rename(a, b),
-        )
-        .unwrap();
+        move_with(&s, &t, Overwrite::Never, uid_of(d.path()), exdev, ren).unwrap();
         assert_eq!(fs::read(&t).unwrap(), b"bytes");
         assert!(!s.exists());
         assert!(no_tmp_left(d.path()));
@@ -428,16 +489,11 @@ mod tests {
         let s = d.path().join("s");
         let t = d.path().join("t");
         fs::write(&s, b"only").unwrap();
-        let r = move_with(
-            &s,
-            &t,
-            Overwrite::Never,
-            |a, b| {
-                fs::hard_link(a, b)?;
-                fs::remove_file(a)
-            },
-            |a, b| fs::rename(a, b),
-        );
+        let link = |a: &Path, b: &Path| {
+            fs::hard_link(a, b)?;
+            fs::remove_file(a)
+        };
+        let r = move_with(&s, &t, Overwrite::Never, uid_of(d.path()), link, ren);
         assert!(matches!(r, Err(CoreError::Io(e)) if e.kind() == ErrorKind::NotFound));
         assert_eq!(fs::read(&t).unwrap(), b"only");
     }
@@ -453,14 +509,7 @@ mod tests {
         fs::write(&s, b"new").unwrap();
         fs::write(&t, b"old").unwrap();
         fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
-        let rename = |a: &Path, b: &Path| {
-            if a.starts_with(&ro) {
-                Err(io::Error::from(ErrorKind::CrossesDevices))
-            } else {
-                fs::rename(a, b)
-            }
-        };
-        let r = move_with(&s, &t, Overwrite::Confirmed, |_, _| unreachable!(), rename);
+        let r = move_with(&s, &t, Overwrite::Confirmed, uid_of(d.path()), exdev, ren);
         fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).unwrap();
         if r.is_ok() {
             return; // running as root: the read-only folder did not stop the delete
@@ -471,42 +520,101 @@ mod tests {
     }
 
     #[test]
-    fn confirmed_exdev_move_onto_folder_keeps_src() {
+    fn confirmed_move_onto_folder_keeps_src() {
         let d = tempdir().unwrap();
         let s = d.path().join("s");
         let t = d.path().join("t");
         fs::write(&s, b"only").unwrap();
         fs::create_dir(&t).unwrap();
-        let r = move_with(
-            &s,
-            &t,
-            Overwrite::Confirmed,
-            |_, _| unreachable!(),
-            |_, _| Err(io::Error::from(ErrorKind::CrossesDevices)),
-        );
+        let r = move_with(&s, &t, Overwrite::Confirmed, uid_of(d.path()), exdev, ren);
         assert!(matches!(r, Err(CoreError::Invalid(_))));
         assert_eq!(fs::read(&s).unwrap(), b"only");
         assert!(no_tmp_left(d.path()));
     }
 
     #[test]
-    fn confirmed_exdev_move_replaces_dst() {
-        let d = tempdir().unwrap();
-        let s = d.path().join("s");
-        let t = d.path().join("t");
-        fs::write(&s, b"new").unwrap();
-        fs::write(&t, b"old").unwrap();
-        let rename = |a: &Path, b: &Path| {
-            if a == s {
-                Err(io::Error::from(ErrorKind::CrossesDevices))
-            } else {
-                fs::rename(a, b)
+    fn confirmed_move_replaces_dst_same_fs_and_exdev() {
+        for cross in [false, true] {
+            let d = tempdir().unwrap();
+            let s = d.path().join("s");
+            let t = d.path().join("t");
+            fs::write(&s, b"new").unwrap();
+            fs::write(&t, b"old").unwrap();
+            let ino = fs::metadata(&s).unwrap().ino();
+            let link = |a: &Path, b: &Path| {
+                if cross {
+                    exdev(a, b)
+                } else {
+                    fs::hard_link(a, b)
+                }
+            };
+            move_with(&s, &t, Overwrite::Confirmed, uid_of(d.path()), link, ren).unwrap();
+            assert_eq!(fs::read(&t).unwrap(), b"new");
+            assert_eq!(fs::metadata(&t).unwrap().ino() == ino, !cross);
+            assert!(!s.exists());
+            assert!(no_tmp_left(d.path()));
+        }
+    }
+
+    /// A file owned by someone other than the folder owner is copied, never moved as is,
+    /// so its former owner cannot rewrite what the launcher runs.
+    #[test]
+    fn foreign_owned_source_is_copied() {
+        for ow in [Overwrite::Never, Overwrite::Confirmed] {
+            let d = tempdir().unwrap();
+            let s = d.path().join("s");
+            let t = d.path().join("t");
+            fs::write(&s, b"data").unwrap();
+            let ino = fs::metadata(&s).unwrap().ino();
+            let other = uid_of(d.path()).wrapping_add(1);
+            let link = |_: &Path, _: &Path| -> io::Result<()> { unreachable!() };
+            move_with(&s, &t, ow, other, link, ren).unwrap();
+            assert_eq!(fs::read(&t).unwrap(), b"data");
+            assert_ne!(fs::metadata(&t).unwrap().ino(), ino);
+            assert!(!s.exists());
+        }
+    }
+
+    /// The name was swapped after the check: what got linked is not the checked file.
+    #[test]
+    fn swapped_source_is_refused() {
+        for ow in [Overwrite::Never, Overwrite::Confirmed] {
+            let d = tempdir().unwrap();
+            let s = d.path().join("s");
+            let t = d.path().join("t");
+            let victim = d.path().join("victim");
+            fs::write(&s, b"decoy").unwrap();
+            fs::write(&victim, b"private").unwrap();
+            fs::write(&t, b"old").unwrap();
+            if ow == Overwrite::Never {
+                fs::remove_file(&t).unwrap();
             }
-        };
-        move_with(&s, &t, Overwrite::Confirmed, |_, _| unreachable!(), rename).unwrap();
-        assert_eq!(fs::read(&t).unwrap(), b"new");
-        assert!(!s.exists());
-        assert!(no_tmp_left(d.path()));
+            let link = |_: &Path, b: &Path| std::os::unix::fs::symlink(&victim, b);
+            let r = move_with(&s, &t, ow, uid_of(d.path()), link, ren);
+            assert!(matches!(r, Err(CoreError::UnsafePath(_))));
+            assert_eq!(fs::read(&s).unwrap(), b"decoy");
+            if ow == Overwrite::Confirmed {
+                assert_eq!(fs::read(&t).unwrap(), b"old");
+            } else {
+                assert!(fs::symlink_metadata(&t).is_err());
+            }
+            assert!(no_tmp_left(d.path()));
+        }
+    }
+
+    #[test]
+    fn open_as_refuses_another_file() {
+        let d = tempdir().unwrap();
+        let a = d.path().join("a");
+        let b = d.path().join("b");
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        let before = reject_symlink(&a).unwrap();
+        assert!(matches!(
+            open_as(&b, &before),
+            Err(CoreError::UnsafePath(_))
+        ));
+        assert!(open_as(&a, &before).is_ok());
     }
 
     #[test]
@@ -726,13 +834,15 @@ mod tests {
     }
 
     #[test]
-    fn make_executable_sets_0755_and_refuses_symlinks() {
+    fn make_executable_adds_x_only_and_refuses_symlinks() {
         let d = tempdir().unwrap();
         let f = d.path().join("run.sh");
         fs::write(&f, b"#!/bin/sh\n").unwrap();
-        fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
-        make_executable(&f).unwrap();
-        assert_eq!(mode_of(&f), 0o755);
+        for (before, after) in [(0o600, 0o700), (0o644, 0o755), (0o640, 0o750)] {
+            fs::set_permissions(&f, fs::Permissions::from_mode(before)).unwrap();
+            make_executable(&f).unwrap();
+            assert_eq!(mode_of(&f), after);
+        }
         let real = d.path().join("real");
         fs::write(&real, b"x").unwrap();
         fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
