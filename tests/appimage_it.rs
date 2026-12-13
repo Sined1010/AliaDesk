@@ -245,7 +245,8 @@ fn copy_renames_percent_and_equals() {
     );
 }
 
-/// Read-only source and a confirmed overwrite: the error leaves the old AppImage in place.
+/// Read-only source and a confirmed overwrite on one filesystem: the rename itself fails and
+/// the old AppImage stays. The cross-device case is covered in `fsops` with an injected rename.
 #[test]
 fn confirmed_move_from_readonly_source_keeps_old_file() {
     let f = Fx::new();

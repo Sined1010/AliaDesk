@@ -217,6 +217,13 @@ pub(crate) fn move_with(
             }
             Err(e) if e.kind() == ErrorKind::CrossesDevices => {
                 // Copy beside dst first: the old dst is only replaced once src is really gone.
+                // A dst that is a folder would make the final rename fail after src is deleted.
+                if fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) {
+                    return Err(CoreError::Invalid(format!(
+                        "is a folder: {}",
+                        dst.display()
+                    )));
+                }
                 let tmp = tmp_in(parent_of(dst));
                 copy_into(src, &tmp, Overwrite::Never)?;
                 let gone = fs::remove_file(src);
@@ -230,7 +237,13 @@ pub(crate) fn move_with(
                     sync_dir(parent_of(dst))?;
                     return Err(e.into());
                 }
-                rename(&tmp, dst)?; // on failure tmp keeps the only copy, so it stays
+                if let Err(e) = rename(&tmp, dst) {
+                    // src is gone: tmp holds the only copy, so it stays and the user learns where
+                    return Err(CoreError::Invalid(format!(
+                        "{e}; the file was kept at {}",
+                        tmp.display()
+                    )));
+                }
                 sync_dir(parent_of(dst))?;
                 return tighten(dst);
             }
@@ -454,6 +467,25 @@ mod tests {
         }
         assert_eq!(fs::read(&t).unwrap(), b"old");
         assert_eq!(fs::read(&s).unwrap(), b"new");
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn confirmed_exdev_move_onto_folder_keeps_src() {
+        let d = tempdir().unwrap();
+        let s = d.path().join("s");
+        let t = d.path().join("t");
+        fs::write(&s, b"only").unwrap();
+        fs::create_dir(&t).unwrap();
+        let r = move_with(
+            &s,
+            &t,
+            Overwrite::Confirmed,
+            |_, _| unreachable!(),
+            |_, _| Err(io::Error::from(ErrorKind::CrossesDevices)),
+        );
+        assert!(matches!(r, Err(CoreError::Invalid(_))));
+        assert_eq!(fs::read(&s).unwrap(), b"only");
         assert!(no_tmp_left(d.path()));
     }
 
