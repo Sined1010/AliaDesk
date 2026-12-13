@@ -91,10 +91,8 @@ fn argv(de: &DesktopEntry) -> Result<(Vec<String>, bool)> {
         .desktop_entry("Exec")
         .ok_or_else(|| CoreError::Invalid("no Exec".into()))?;
     let mut v = split_exec_unescaped(raw)?;
-    if let Some(w) = TERMINAL_WRAP
-        && v.len() > w.len()
-        && v.iter().zip(w).all(|(a, b)| a == b)
-    {
+    let w = TERMINAL_WRAP;
+    if v.len() > w.len() && v.iter().zip(w).all(|(a, b)| a == b) {
         v.drain(..w.len());
         return Ok((v, true));
     }
@@ -199,12 +197,20 @@ pub fn create(dirs: &XdgDirs, e: &NewEntry, desktop: bool, menu: bool) -> Result
         };
         let dp = desktop_dir.as_ref().map(|d| d.join(&file));
         let mp = menu_dir.as_ref().map(|d| d.join(&file));
-        if dp.iter().chain(&mp).any(|p| taken(p)) {
+        // checked in both folders even when only one is written: the list pairs own menu
+        // and desktop entries by file name, so a shared name would join unrelated entries
+        let both = [dirs.desktop.clone(), Some(dirs.menu_dir())];
+        if both.iter().flatten().any(|d| taken(&d.join(&file))) {
             continue;
         }
         let mut done = Vec::new();
         if let Some(p) = &dp {
-            match write_atomic(p, text.as_bytes(), 0o755, Overwrite::Never) {
+            match write_atomic(
+                p,
+                text.as_bytes(),
+                Location::Desktop.mode(),
+                Overwrite::Never,
+            ) {
                 Ok(()) => done.push(p.clone()),
                 Err(CoreError::Exists(_)) => continue,
                 Err(err) => return Err(err),
@@ -213,7 +219,9 @@ pub fn create(dirs: &XdgDirs, e: &NewEntry, desktop: bool, menu: bool) -> Result
         if let (Some(p), Some(dir)) = (&mp, &menu_dir) {
             let r = fs::create_dir_all(dir)
                 .map_err(CoreError::from)
-                .and_then(|()| write_atomic(p, text.as_bytes(), 0o644, Overwrite::Never));
+                .and_then(|()| {
+                    write_atomic(p, text.as_bytes(), Location::Menu.mode(), Overwrite::Never)
+                });
             match r {
                 Ok(()) => done.push(p.clone()),
                 Err(err) => {

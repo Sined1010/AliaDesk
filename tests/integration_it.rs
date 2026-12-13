@@ -2,7 +2,6 @@
 use aliadesk::core::entry::{AppEntry, Format, Kind, NewEntry};
 use aliadesk::core::error::CoreError;
 use aliadesk::core::fsops::is_managed;
-use aliadesk::core::generator::TERMINAL_WRAP;
 use aliadesk::core::integration::*;
 use aliadesk::core::paths::XdgDirs;
 use std::fs;
@@ -270,11 +269,20 @@ fn create_same_name_twice_gets_suffix() {
     assert_eq!(c[1].file_name().unwrap(), "aliadesk-x-4.desktop");
 }
 
+/// A desktop-only and a menu-only entry with the same name must not share a file name,
+/// or the list would pair two unrelated entries into one row.
+#[test]
+fn create_reserves_the_name_in_both_folders() {
+    let fx = Fx::new();
+    let e = entry(Kind::Executable("/home/x/bin/run".into()));
+    let a = create(&fx.dirs(), &e, true, false).unwrap();
+    let b = create(&fx.dirs(), &e, false, true).unwrap();
+    assert_eq!(a[0].file_name().unwrap(), "aliadesk-x.desktop");
+    assert_eq!(b[0].file_name().unwrap(), "aliadesk-x-2.desktop");
+}
+
 #[test]
 fn load_terminal_wrapped_roundtrip() {
-    if TERMINAL_WRAP.is_none() {
-        return;
-    }
     let fx = Fx::new();
     let mut e = entry(Kind::Executable("/home/x/my script.sh".into()));
     e.terminal = true;

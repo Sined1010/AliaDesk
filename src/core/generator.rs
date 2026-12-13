@@ -7,7 +7,7 @@ use super::icons::icon_or_fallback;
 use super::sanitize::{sanitize_file_name, validate_url};
 use std::path::Path;
 
-pub const TERMINAL_WRAP: Option<&[&str]> = Some(&["cosmic-term", "-e"]);
+pub const TERMINAL_WRAP: &[&str] = &["cosmic-term", "-e"];
 
 /// The allowed menu categories.
 pub const CATEGORIES: [&str; 13] = [
@@ -42,21 +42,20 @@ pub fn render(e: &NewEntry) -> Result<String> {
     {
         return Err(CoreError::Invalid(format!("category {c}")));
     }
-    let (exec, terminal_key, is_appimage) = match &e.kind {
+    let (exec, is_appimage) = match &e.kind {
         Kind::AppImage(p) | Kind::Executable(p) => {
             let program = utf8(p)?;
             let is_appimage = matches!(e.kind, Kind::AppImage(_));
-            match (e.terminal, TERMINAL_WRAP) {
-                (true, Some(w)) => {
-                    let mut args = w[1..].to_vec();
-                    args.push(program);
-                    (build_exec(w[0], &args)?, false, is_appimage)
-                }
-                (t, _) => (build_exec(program, &[])?, t, is_appimage),
+            if e.terminal {
+                let mut args = TERMINAL_WRAP[1..].to_vec();
+                args.push(program);
+                (build_exec(TERMINAL_WRAP[0], &args)?, is_appimage)
+            } else {
+                (build_exec(program, &[])?, is_appimage)
             }
         }
-        Kind::Open(p) => (build_exec("xdg-open", &[utf8(p)?])?, false, false),
-        Kind::Url(u) => (build_exec("xdg-open", &[&validate_url(u)?])?, false, false),
+        Kind::Open(p) => (build_exec("xdg-open", &[utf8(p)?])?, false),
+        Kind::Url(u) => (build_exec("xdg-open", &[&validate_url(u)?])?, false),
     };
     let mut out = format!(
         "[Desktop Entry]\nType=Application\nVersion=1.5\nName={}\n",
@@ -68,9 +67,6 @@ pub fn render(e: &NewEntry) -> Result<String> {
     out += &format!("Exec={}\n", escape_value(&exec)?);
     if let (Some(w), Kind::AppImage(_) | Kind::Executable(_)) = (&e.workdir, &e.kind) {
         out += &format!("Path={}\n", escape_value(utf8(w)?)?);
-    }
-    if terminal_key {
-        out += "Terminal=true\n";
     }
     out += &format!(
         "Icon={}\n",

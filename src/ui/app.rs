@@ -9,7 +9,7 @@ use crate::core::appimage::{self, ImportOptions, RemoveScope, Removed};
 use crate::core::entry::{Kind, NewEntry};
 use crate::core::error::{self, CoreError};
 use crate::core::filter::{self, Filter};
-use crate::core::fsops::{Overwrite, make_executable};
+use crate::core::fsops::make_executable;
 use crate::core::generator::{self, CATEGORIES};
 use crate::core::icons::{IconCheck, check_icon, icon_or_fallback};
 use crate::core::integration::{self, DesktopStatus, Managed};
@@ -636,7 +636,7 @@ impl AppModel {
         let Some(Dialog::Form(d)) = &mut self.dialog else {
             return Task::none();
         };
-        let Some(plan) = d.plan(Overwrite::Never) else {
+        let Some(plan) = d.plan() else {
             return Task::none();
         };
         d.error = None;

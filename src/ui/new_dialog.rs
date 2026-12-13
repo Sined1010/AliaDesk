@@ -274,7 +274,7 @@ impl Draft {
     }
 
     /// `None` keeps Save disabled.
-    pub fn plan(&self, ow: Overwrite) -> Option<Plan> {
+    pub fn plan(&self) -> Option<Plan> {
         let e = self.entry()?;
         let chmod = self.exec_offered() && self.make_executable;
         if let Some(ms) = &self.edit {
@@ -295,7 +295,7 @@ impl Draft {
                     name: e.name,
                     icon: e.icon,
                     categories: e.categories,
-                    overwrite_appimage: ow,
+                    overwrite_appimage: Overwrite::Never,
                 },
             ),
             _ => Plan::Create(e, self.desktop, menu, chmod),
@@ -451,7 +451,7 @@ pub fn view<'a>(
         ));
     }
     col = col.push_maybe(d.error.clone().map(warning));
-    let save = d.plan(Overwrite::Never).is_some() && !busy;
+    let save = d.plan().is_some() && !busy;
     widget::dialog()
         .title(if new {
             fl!("new-title")
@@ -599,19 +599,16 @@ mod tests {
     #[test]
     fn save_needs_name_target_and_an_entry() {
         let mut d = Draft::new(Type::Program);
-        assert!(d.plan(Overwrite::Never).is_none(), "no file");
+        assert!(d.plan().is_none(), "no file");
         d.set_path(PickTarget::File, "/h/bin/run.sh".into());
-        assert!(d.plan(Overwrite::Never).is_some());
+        assert!(d.plan().is_some());
         d.update(Field::Name("  ".into()));
-        assert!(d.plan(Overwrite::Never).is_none(), "blank name");
+        assert!(d.plan().is_none(), "blank name");
         d.update(Field::Name("Run".into()));
         d.update(Field::Desktop(false));
-        assert!(
-            d.plan(Overwrite::Never).is_none(),
-            "neither desktop nor menu"
-        );
+        assert!(d.plan().is_none(), "neither desktop nor menu");
         d.update(Field::Menu(true));
-        assert!(d.plan(Overwrite::Never).is_some());
+        assert!(d.plan().is_some());
     }
 
     #[test]
@@ -619,13 +616,13 @@ mod tests {
         let mut d = Draft::new(Type::Url);
         d.update(Field::Name("Docs".into()));
         assert!(!d.url_invalid(), "empty field shows no error");
-        assert!(d.plan(Overwrite::Never).is_none());
+        assert!(d.plan().is_none());
         d.update(Field::Url("ftp://x".into()));
         assert!(d.url_invalid());
-        assert!(d.plan(Overwrite::Never).is_none());
+        assert!(d.plan().is_none());
         d.update(Field::Url("https://docs.example/x".into()));
         assert!(!d.url_invalid());
-        let Some(Plan::Create(e, true, false, false)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Create(e, true, false, false)) = d.plan() else {
             panic!("expected a desktop-only create");
         };
         assert_eq!(e.kind, Kind::Url("https://docs.example/x".into()));
@@ -636,13 +633,13 @@ mod tests {
         let mut d = Draft::new(Type::Open);
         d.set_path(PickTarget::Folder, "/h/Docs".into());
         d.menu = true; // left over, the checkbox is hidden for this type
-        let Some(Plan::Create(e, true, false, false)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Create(e, true, false, false)) = d.plan() else {
             panic!("expected a desktop-only create");
         };
         assert_eq!(e.kind, Kind::Open("/h/Docs".into()));
         assert_eq!(e.name, "Docs");
         d.update(Field::Desktop(false));
-        assert!(d.plan(Overwrite::Never).is_none());
+        assert!(d.plan().is_none());
     }
 
     #[test]
@@ -675,7 +672,7 @@ mod tests {
         d.update(Field::Category(4));
         d.update(Field::Menu(false));
         // not offered (file is executable): never chmod
-        let Some(Plan::Import(src, o)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Import(src, o)) = d.plan() else {
             panic!("expected an import");
         };
         assert_eq!(src, PathBuf::from("/h/Downloads/Tool.AppImage"));
@@ -687,13 +684,12 @@ mod tests {
         // offered and checked by default
         let file = d.file.clone();
         d.update(Field::Probed(file, None, true, false));
-        let Some(Plan::Import(_, o)) = d.plan(Overwrite::Confirmed) else {
+        let Some(Plan::Import(_, o)) = d.plan() else {
             panic!("expected an import");
         };
         assert!(o.make_executable);
-        assert_eq!(o.overwrite_appimage, Overwrite::Confirmed);
         d.update(Field::Exec(false));
-        let Some(Plan::Import(_, o)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Import(_, o)) = d.plan() else {
             panic!("expected an import");
         };
         assert!(!o.make_executable);
@@ -707,11 +703,11 @@ mod tests {
         let file = d.file.clone();
         d.update(Field::Probed(file, None, true, false));
         assert!(d.exec_offered());
-        let Some(Plan::Create(_, true, false, false)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Create(_, true, false, false)) = d.plan() else {
             panic!("expected a create without chmod: unticked by default");
         };
         d.update(Field::Exec(true));
-        let Some(Plan::Create(e, true, false, true)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Create(e, true, false, true)) = d.plan() else {
             panic!("expected a create with chmod");
         };
         assert_eq!(e.kind, Kind::Executable("/h/bin/run.sh".into()));
@@ -725,7 +721,7 @@ mod tests {
         d.update(Field::Exec(true));
         let file = d.file.clone();
         d.update(Field::Probed(file, None, false, false));
-        let Some(Plan::Create(_, _, _, false)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Create(_, _, _, false)) = d.plan() else {
             panic!("expected a create without chmod");
         };
     }
@@ -770,11 +766,11 @@ mod tests {
         let file = d.file.clone();
         d.update(Field::Probed(file, None, true, false));
         assert!(d.exec_offered() && !d.make_executable);
-        let Some(Plan::Update(_, _, false)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Update(_, _, false)) = d.plan() else {
             panic!("expected an update without chmod");
         };
         d.update(Field::Exec(true));
-        let Some(Plan::Update(_, e, true)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Update(_, e, true)) = d.plan() else {
             panic!("expected an update with chmod");
         };
         assert_eq!(e.kind, Kind::Executable("/h/bin/new.sh".into()));
@@ -802,7 +798,7 @@ mod tests {
         assert!(d.desktop && d.menu);
         d.update(Field::Name("T2".into()));
         d.update(Field::ClearIcon);
-        let Some(Plan::Update(got, e, false)) = d.plan(Overwrite::Never) else {
+        let Some(Plan::Update(got, e, false)) = d.plan() else {
             panic!("expected an update without chmod");
         };
         assert_eq!(got, ms);
