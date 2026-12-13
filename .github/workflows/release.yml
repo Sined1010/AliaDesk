@@ -8,14 +8,16 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  # Builds with a read-only token; only the small publish job below may write.
+  build:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Tag must point at a commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libexpat1-dev libfontconfig-dev libfreetype-dev pkg-config cmake
       - name: Read toolchain from rust-toolchain.toml
@@ -39,12 +41,31 @@ jobs:
       - name: Checksums
         working-directory: target/debian
         run: sha256sum *.deb > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb
+          path: |
+            target/debian/*.deb
+            target/debian/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deb
       - name: Create GitHub release
-        working-directory: target/debian
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" ./*.deb SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "AliaDesk $GITHUB_REF_NAME" \
             --notes "Debian package for Pop!_OS COSMIC. Verify with: sha256sum -c SHA256SUMS"

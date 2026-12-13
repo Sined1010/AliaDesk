@@ -29,6 +29,7 @@ Dieser Durchlauf prüft, was die automatischen Tests nicht können: Fenster, Kli
 
     Beide Einträge zeigen auf dieselbe Datei. Entfernen wirkt pro Datei, trifft also beide.
 11. **Verschieben:** `~/Downloads/Bar.AppImage` mit **„In den AppImage-Ordner verschieben“** importieren. Danach liegt die Datei in `~/Applications` und nicht mehr in Downloads. Anschließend mit (b) entfernen.
+    - Optional: Dieselbe Datei aus einem schreibgeschützten Ordner (z. B. `chmod 555`) verschieben und „Überschreiben“ bestätigen. Es kommt eine Fehlermeldung, und die alte Datei in `~/Applications` bleibt unverändert.
 12. **Kategorie ändern:** Eine AppImage mit Menü importieren (Kategorie Entwicklung), dann auf den Stift klicken und **Grafik** wählen. Speichern. In der `.desktop`-Datei steht jetzt `Categories=Graphics;`, und im Menü wandert die App zu Grafik. Danach mit (b) entfernen.
 
 ## Programme, Dateien, Links

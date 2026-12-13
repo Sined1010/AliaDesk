@@ -22,8 +22,9 @@ pub fn sanitize_file_name(name: &str) -> Result<String> {
 }
 
 /// Like `sanitize_file_name`, and the name must end in `.appimage` (any case).
+/// `%` and `=` become `_`: COSMIC would read them as field codes in `Exec` (see `build_exec`).
 pub fn appimage_file_name(name: &str) -> Result<String> {
-    let name = sanitize_file_name(name)?;
+    let name = sanitize_file_name(name)?.replace(['%', '='], "_");
     if name.to_ascii_lowercase().ends_with(".appimage") {
         Ok(name)
     } else {
@@ -143,6 +144,10 @@ mod tests {
         assert!(appimage_file_name("Ünïcode.appimage").is_ok());
         assert!(appimage_file_name("x.exe").is_err());
         assert!(appimage_file_name("../x.AppImage").is_err());
+        assert_eq!(
+            appimage_file_name("a%b=c.AppImage").unwrap(),
+            "a_b_c.AppImage"
+        );
     }
 
     #[test]

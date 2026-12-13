@@ -43,7 +43,9 @@ pub fn build(
         .filter(|m| m.location == Location::Desktop && m.source.is_none())
         .collect();
 
-    // Pair each own menu entry with its desktop copy: same file name first, then same target.
+    // Pair each own menu entry with its desktop copy: same file name first, then same target
+    // and display name (a copy can get a `-N` file name; an unrelated shortcut to the same
+    // program keeps its own row).
     let mut pair: Vec<Option<usize>> = own_menu
         .iter()
         .map(|m| {
@@ -56,8 +58,11 @@ pub fn build(
         if pair[i].is_some() || m.exec_target.is_none() {
             continue;
         }
-        pair[i] = (0..own_desk.len())
-            .find(|j| !pair.contains(&Some(*j)) && own_desk[*j].exec_target == m.exec_target);
+        pair[i] = (0..own_desk.len()).find(|j| {
+            !pair.contains(&Some(*j))
+                && own_desk[*j].exec_target == m.exec_target
+                && own_desk[*j].name == m.name
+        });
     }
 
     let mut rows: Vec<Row> = apps
@@ -264,12 +269,22 @@ mod tests {
                 None,
                 Some("/x"),
             ),
-            // other name, same target as b
+            // other file name, same target and display name as b
+            Managed {
+                name: "aliadesk-b".into(),
+                ..m(
+                    &format!("{DESK}/aliadesk-b-2.desktop"),
+                    Location::Desktop,
+                    None,
+                    Some("/opt/b"),
+                )
+            },
+            // same target as a, but another display name: an unrelated shortcut
             m(
-                &format!("{DESK}/aliadesk-b-2.desktop"),
+                &format!("{DESK}/aliadesk-other.desktop"),
                 Location::Desktop,
                 None,
-                Some("/opt/b"),
+                Some("/opt/a"),
             ),
             // no target on either side must not pair with c
             m(
@@ -303,8 +318,9 @@ mod tests {
             Some(format!("{DESK}/aliadesk-b-2.desktop").into())
         );
         assert_eq!(desk("aliadesk-c.desktop"), None);
-        // z is desktop-only: an extra own row, the paired ones are not
-        assert_eq!(r.len(), 4);
+        // z and other are desktop-only: extra own rows, the paired ones are not
+        assert_eq!(r.len(), 5);
+        assert!(by("aliadesk-other.desktop").menu.is_none());
         let z = by("aliadesk-z.desktop");
         assert!(z.own && z.on_desktop() && z.menu.is_none());
         assert_eq!(z.app.format, Format::User);

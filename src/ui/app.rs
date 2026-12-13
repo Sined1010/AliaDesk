@@ -338,11 +338,12 @@ impl cosmic::Application for AppModel {
             }
             Message::Toggle(id, on) => return self.toggle(id, on),
             Message::ConfirmOverwrite(yes) => match self.dialog.take() {
-                Some(Dialog::Overwrite(id, _)) => {
+                Some(Dialog::Overwrite(id, path)) => {
                     if yes && let Some(row) = self.row(&id) {
                         self.busy = true;
-                        return op(None, move |d| {
-                            integration::link_app(d, &row.app, Overwrite::Confirmed).map(drop)
+                        // a different target (desktop folder changed meanwhile) asks again
+                        return op(Some(id), move |d| {
+                            integration::link_app(d, &row.app, Some(&path)).map(drop)
                         });
                     }
                 }
@@ -710,7 +711,7 @@ impl AppModel {
         };
         let task = match (row.own, on, row.menu, row.desktop) {
             (false, true, ..) => op(Some(id), move |d| {
-                integration::link_app(d, &row.app, Overwrite::Never).map(drop)
+                integration::link_app(d, &row.app, None).map(drop)
             }),
             (false, false, ..) => op(None, move |d| integration::unlink_app(d, &id)),
             // desktop-only (web link, file, folder, ...): switching off deletes it, so ask first

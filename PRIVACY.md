@@ -15,10 +15,10 @@ AliaDesk is built to work strictly offline.
 ## What it stores
 
 - Three settings in cosmic-config, under `~/.config/cosmic/io.github.sined1010.AliaDesk/`: `appimage_dir`, `show_hidden`, `filter`.
-- AppImage files: copied or moved into your AppImage folder and made executable only if you choose that; removal deletes only what you confirm (and only inside the AppImage folder).
+- AppImage files: copied or moved into your AppImage folder and made executable only if you choose that. Copies and moves drop setuid/setgid and group/other write permissions. "Move" deletes the original after copying; if the original cannot be deleted (e.g. a read-only stick), the move stops with an error and nothing in the AppImage folder is replaced. A `%` or `=` in the file name becomes `_`. Removal deletes only what you confirm (and only an AppImage inside the AppImage folder).
 - A program or script you pick for a shortcut: made executable (0o755) only if you tick "Make executable"; otherwise its permissions stay as they are.
 - `.desktop` files, only where you ask for them: your desktop folder and `~/.local/share/applications`. Only AppImage files go into the AppImage folder you chose.
-- Short-lived hidden helper files in the folders AliaDesk writes to: `.aliadesk-probe-<pid>` (checks that the desktop folder is writable) and `.aliadesk-tmp-*` (a file being written, renamed or linked into place). Both are removed right away.
+- Short-lived hidden helper files in the folders AliaDesk writes to: `.aliadesk-probe-<pid>` (checks that the desktop folder is writable) and `.aliadesk-tmp-*` (a file being written, renamed or linked into place). Both are removed right away; a probe file left behind by a crash is removed on the next start.
 
 ## Check it yourself
 

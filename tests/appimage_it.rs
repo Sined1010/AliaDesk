@@ -223,6 +223,50 @@ fn remove_everything_deletes_file_inside_dir() {
 }
 
 #[test]
+fn remove_everything_keeps_file_that_is_no_appimage_anymore() {
+    let f = Fx::new();
+    let src = f.image("dl/App.AppImage");
+    let r = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move)).unwrap();
+    fs::write(&r.appimage, b"swapped").unwrap();
+    let out = remove(&f.dirs(), &f.ai_dir(), &r.appimage, RemoveScope::Everything).unwrap();
+    assert_eq!(out.kept_file, Some(r.appimage.clone()));
+    assert!(r.appimage.exists());
+}
+
+#[test]
+fn copy_renames_percent_and_equals() {
+    let f = Fx::new();
+    let src = f.image("dl/My%20App=1.AppImage");
+    let r = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Copy)).unwrap();
+    assert_eq!(r.appimage.file_name().unwrap(), "My_20App_1.AppImage");
+    assert_eq!(
+        planned_target(&f.ai_dir(), &src, Placement::Copy),
+        Some(fs::canonicalize(&r.appimage).unwrap())
+    );
+}
+
+/// Read-only source and a confirmed overwrite: the error leaves the old AppImage in place.
+#[test]
+fn confirmed_move_from_readonly_source_keeps_old_file() {
+    let f = Fx::new();
+    let src = f.image("dl/App.AppImage");
+    let old = f.image("home/Applications/App.AppImage");
+    fs::write(&old, [fake(2), b"old".to_vec()].concat()).unwrap();
+    fs::set_permissions(f.p("dl"), fs::Permissions::from_mode(0o555)).unwrap();
+    let o = ImportOptions {
+        overwrite_appimage: Overwrite::Confirmed,
+        ..opts(Placement::Move)
+    };
+    let r = import(&f.dirs(), &f.ai_dir(), &src, &o);
+    fs::set_permissions(f.p("dl"), fs::Permissions::from_mode(0o755)).unwrap();
+    if r.is_ok() {
+        return; // running as root: the read-only folder did not stop the move
+    }
+    assert!(fs::read(&old).unwrap().ends_with(b"old"));
+    assert!(src.exists());
+}
+
+#[test]
 fn remove_everything_keeps_file_outside_dir() {
     let f = Fx::new();
     let src = f.image("dl/App.AppImage");

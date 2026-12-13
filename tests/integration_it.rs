@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use aliadesk::core::entry::{AppEntry, Format, Kind, NewEntry};
 use aliadesk::core::error::CoreError;
-use aliadesk::core::fsops::Overwrite;
+use aliadesk::core::fsops::is_managed;
 use aliadesk::core::generator::TERMINAL_WRAP;
 use aliadesk::core::integration::*;
 use aliadesk::core::paths::XdgDirs;
@@ -74,7 +74,7 @@ fn entry(kind: Kind) -> NewEntry {
 fn link_unlink_roundtrip() {
     let fx = Fx::new();
     let app = fx.app("org.mozilla.firefox.desktop");
-    let p = link_app(&fx.dirs(), &app, Overwrite::Never).unwrap();
+    let p = link_app(&fx.dirs(), &app, None).unwrap();
     assert_eq!(p, fx.p("home/Desktop/org.mozilla.firefox.desktop"));
     assert_eq!(mode(&p), 0o755);
     let l = list_managed(&fx.dirs());
@@ -92,9 +92,38 @@ fn link_refuses_foreign_same_name() {
     let app = fx.app("firefox.desktop");
     let t = fx.p("home/Desktop/firefox.desktop");
     fs::write(&t, "foreign").unwrap();
-    let r = link_app(&fx.dirs(), &app, Overwrite::Never);
+    let r = link_app(&fx.dirs(), &app, None);
     assert!(matches!(r, Err(CoreError::Exists(_))));
     assert_eq!(fs::read_to_string(&t).unwrap(), "foreign");
+}
+
+#[test]
+fn link_overwrites_only_the_confirmed_path() {
+    let fx = Fx::new();
+    let app = fx.app("firefox.desktop");
+    let t = fx.p("home/Desktop/firefox.desktop");
+    fs::write(&t, "foreign").unwrap();
+    let other = fx.p("home/Desktop/other.desktop");
+    let r = link_app(&fx.dirs(), &app, Some(&other));
+    assert!(matches!(r, Err(CoreError::Exists(p)) if p == t));
+    assert_eq!(fs::read_to_string(&t).unwrap(), "foreign");
+    assert_eq!(link_app(&fx.dirs(), &app, Some(&t)).unwrap(), t);
+    assert!(is_managed(&t));
+}
+
+#[test]
+fn desktop_status_tolerates_stale_probe() {
+    let fx = Fx::new();
+    let stale = fx.p(&format!(
+        "home/Desktop/.aliadesk-probe-{}",
+        std::process::id()
+    ));
+    fs::write(&stale, "").unwrap();
+    assert!(matches!(
+        desktop_status(&fx.dirs()),
+        DesktopStatus::Ready(_)
+    ));
+    assert!(!stale.exists());
 }
 
 #[test]
@@ -121,7 +150,7 @@ fn desktop_status_missing_and_home() {
         DesktopStatus::Missing(Some(fx.p("home/Nope")))
     );
     assert!(matches!(
-        link_app(&d, &fx.app("a.desktop"), Overwrite::Never),
+        link_app(&d, &fx.app("a.desktop"), None),
         Err(CoreError::DesktopUnavailable)
     ));
     assert_eq!(

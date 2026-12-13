@@ -29,6 +29,11 @@ fn parent_of(p: &Path) -> &Path {
     }
 }
 
+fn tmp_in(dir: &Path) -> PathBuf {
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(".aliadesk-tmp-{}-{n}", std::process::id()))
+}
+
 /// fsync a directory; filesystems that cannot do it (InvalidInput/Unsupported) are tolerated.
 fn sync_dir(dir: &Path) -> io::Result<()> {
     match File::open(dir).and_then(|d| d.sync_all()) {
@@ -46,8 +51,7 @@ fn publish(
     fill: impl Fn(&mut File) -> io::Result<()>,
 ) -> Result<()> {
     let dir = parent_of(target);
-    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = dir.join(format!(".aliadesk-tmp-{}-{n}", std::process::id()));
+    let tmp = tmp_in(dir);
     let mut f = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -163,14 +167,21 @@ pub fn ensure_dir(dir: &Path, home: &Path) -> Result<PathBuf> {
 }
 
 pub fn copy_into(src: &Path, dst: &Path, ow: Overwrite) -> Result<()> {
-    let mode = reject_symlink(src)?.mode() & 0o7777;
+    // never carry setuid/setgid or group/other write (e.g. 0777 from an NTFS stick) along
+    let mode = reject_symlink(src)?.mode() & 0o755;
     publish(dst, mode, ow, |f| {
         io::copy(&mut File::open(src)?, f).map(|_| ())
     })
 }
 
 pub fn move_into(src: &Path, dst: &Path, ow: Overwrite) -> Result<()> {
-    move_with(src, dst, ow, |a, b| fs::hard_link(a, b))
+    move_with(
+        src,
+        dst,
+        ow,
+        |a, b| fs::hard_link(a, b),
+        |a, b| fs::rename(a, b),
+    )
 }
 
 pub(crate) fn move_with(
@@ -178,6 +189,7 @@ pub(crate) fn move_with(
     dst: &Path,
     ow: Overwrite,
     link: impl Fn(&Path, &Path) -> io::Result<()>,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> Result<()> {
     reject_symlink(src)?;
     match ow {
@@ -198,23 +210,50 @@ pub(crate) fn move_with(
             }
             Err(e) => return Err(e.into()),
         },
-        Overwrite::Confirmed => match fs::rename(src, dst) {
-            Ok(()) => return Ok(sync_dir(parent_of(dst))?),
+        Overwrite::Confirmed => match rename(src, dst) {
+            Ok(()) => {
+                sync_dir(parent_of(dst))?;
+                return tighten(dst);
+            }
             Err(e) if e.kind() == ErrorKind::CrossesDevices => {
-                copy_into(src, dst, Overwrite::Confirmed)?;
+                // Copy beside dst first: the old dst is only replaced once src is really gone.
+                let tmp = tmp_in(parent_of(dst));
+                copy_into(src, &tmp, Overwrite::Never)?;
+                let gone = fs::remove_file(src);
+                if let Err(e) = gone {
+                    if fs::symlink_metadata(src).is_ok() {
+                        let _ = fs::remove_file(&tmp); // src keeps the data, old dst untouched
+                        return Err(e.into());
+                    }
+                    // src vanished on its own: tmp is the only copy, publish it anyway
+                    rename(&tmp, dst)?;
+                    sync_dir(parent_of(dst))?;
+                    return Err(e.into());
+                }
+                rename(&tmp, dst)?; // on failure tmp keeps the only copy, so it stays
+                sync_dir(parent_of(dst))?;
+                return tighten(dst);
             }
             Err(e) => return Err(e.into()),
         },
     }
-    // dst is complete and never src itself (same path fails as Exists, rename returns early).
-    // If src stays, drop dst so no second copy is left behind; src keeps the data. After a
-    // Confirmed cross-device move this leaves nothing at dst (its old file is already replaced).
-    // If src is gone anyway, dst is the only copy and stays.
+    // dst is new and complete, never src itself (same path fails as Exists).
+    // If src stays (e.g. read-only medium), drop dst so no second copy is left behind;
+    // src keeps the data. If src is gone anyway, dst is the only copy and stays.
     if let Err(e) = fs::remove_file(src) {
         if fs::symlink_metadata(src).is_ok() {
             let _ = fs::remove_file(dst);
         }
         return Err(e.into());
+    }
+    tighten(dst)
+}
+
+/// A moved inode keeps its mode: trim it like `copy_into` does.
+fn tighten(p: &Path) -> Result<()> {
+    let m = reject_symlink(p)?.mode() & 0o7777;
+    if m & !0o755 != 0 {
+        fs::set_permissions(p, fs::Permissions::from_mode(m & 0o755))?;
     }
     Ok(())
 }
@@ -356,9 +395,13 @@ mod tests {
         let s = d.path().join("s");
         let t = d.path().join("t");
         fs::write(&s, b"bytes").unwrap();
-        move_with(&s, &t, Overwrite::Never, |_, _| {
-            Err(io::Error::from(ErrorKind::CrossesDevices))
-        })
+        move_with(
+            &s,
+            &t,
+            Overwrite::Never,
+            |_, _| Err(io::Error::from(ErrorKind::CrossesDevices)),
+            |a, b| fs::rename(a, b),
+        )
         .unwrap();
         assert_eq!(fs::read(&t).unwrap(), b"bytes");
         assert!(!s.exists());
@@ -372,12 +415,78 @@ mod tests {
         let s = d.path().join("s");
         let t = d.path().join("t");
         fs::write(&s, b"only").unwrap();
-        let r = move_with(&s, &t, Overwrite::Never, |a, b| {
-            fs::hard_link(a, b)?;
-            fs::remove_file(a)
-        });
+        let r = move_with(
+            &s,
+            &t,
+            Overwrite::Never,
+            |a, b| {
+                fs::hard_link(a, b)?;
+                fs::remove_file(a)
+            },
+            |a, b| fs::rename(a, b),
+        );
         assert!(matches!(r, Err(CoreError::Io(e)) if e.kind() == ErrorKind::NotFound));
         assert_eq!(fs::read(&t).unwrap(), b"only");
+    }
+
+    /// Confirmed move across devices from a source we may not delete: the old dst survives.
+    #[test]
+    fn confirmed_exdev_move_keeps_old_dst_when_src_stays() {
+        let d = tempdir().unwrap();
+        let ro = d.path().join("ro");
+        fs::create_dir(&ro).unwrap();
+        let s = ro.join("s");
+        let t = d.path().join("t");
+        fs::write(&s, b"new").unwrap();
+        fs::write(&t, b"old").unwrap();
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
+        let rename = |a: &Path, b: &Path| {
+            if a.starts_with(&ro) {
+                Err(io::Error::from(ErrorKind::CrossesDevices))
+            } else {
+                fs::rename(a, b)
+            }
+        };
+        let r = move_with(&s, &t, Overwrite::Confirmed, |_, _| unreachable!(), rename);
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).unwrap();
+        if r.is_ok() {
+            return; // running as root: the read-only folder did not stop the delete
+        }
+        assert_eq!(fs::read(&t).unwrap(), b"old");
+        assert_eq!(fs::read(&s).unwrap(), b"new");
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn confirmed_exdev_move_replaces_dst() {
+        let d = tempdir().unwrap();
+        let s = d.path().join("s");
+        let t = d.path().join("t");
+        fs::write(&s, b"new").unwrap();
+        fs::write(&t, b"old").unwrap();
+        let rename = |a: &Path, b: &Path| {
+            if a == s {
+                Err(io::Error::from(ErrorKind::CrossesDevices))
+            } else {
+                fs::rename(a, b)
+            }
+        };
+        move_with(&s, &t, Overwrite::Confirmed, |_, _| unreachable!(), rename).unwrap();
+        assert_eq!(fs::read(&t).unwrap(), b"new");
+        assert!(!s.exists());
+        assert!(no_tmp_left(d.path()));
+    }
+
+    #[test]
+    fn move_and_copy_trim_loose_modes() {
+        let d = tempdir().unwrap();
+        let s = d.path().join("s");
+        fs::write(&s, b"x").unwrap();
+        fs::set_permissions(&s, fs::Permissions::from_mode(0o4777)).unwrap();
+        copy_into(&s, &d.path().join("c"), Overwrite::Never).unwrap();
+        assert_eq!(mode_of(&d.path().join("c")), 0o755);
+        move_into(&s, &d.path().join("m"), Overwrite::Never).unwrap();
+        assert_eq!(mode_of(&d.path().join("m")), 0o755);
     }
 
     #[test]

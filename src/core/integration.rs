@@ -63,8 +63,10 @@ pub fn desktop_status(dirs: &XdgDirs) -> DesktopStatus {
     }
     let probe = d.join(format!(".aliadesk-probe-{}", std::process::id()));
     match write_atomic(&probe, b"", 0o600, Overwrite::Never) {
-        Ok(()) => {
-            let _ = fs::remove_file(&probe); // our own probe file
+        // Exists: a probe left by a crashed run; the temp file before it was written, so the
+        // folder is writable. Both are our own hidden 0-byte files.
+        Ok(()) | Err(CoreError::Exists(_)) => {
+            let _ = fs::remove_file(&probe);
             DesktopStatus::Ready(d.clone())
         }
         Err(_) => DesktopStatus::ReadOnly(d.clone()),
@@ -147,13 +149,19 @@ pub fn list_managed(dirs: &XdgDirs) -> Vec<Managed> {
     out
 }
 
-pub fn link_app(dirs: &XdgDirs, app: &AppEntry, ow: Overwrite) -> Result<PathBuf> {
+/// `confirmed`: the exact path the user agreed to overwrite; any other target is never overwritten.
+pub fn link_app(dirs: &XdgDirs, app: &AppEntry, confirmed: Option<&Path>) -> Result<PathBuf> {
     let DesktopStatus::Ready(d) = desktop_status(dirs) else {
         return Err(CoreError::DesktopUnavailable);
     };
     let id = sanitize_file_name(&app.id)?;
     let text = render_copy(&fs::read_to_string(&app.path)?, &id)?;
     let target = d.join(&id);
+    let ow = if confirmed == Some(target.as_path()) {
+        Overwrite::Confirmed
+    } else {
+        Overwrite::Never
+    };
     write_atomic(&target, text.as_bytes(), Location::Desktop.mode(), ow)?;
     Ok(target)
 }

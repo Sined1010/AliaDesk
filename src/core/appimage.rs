@@ -228,10 +228,19 @@ pub fn remove(
         r.entries.push(m.path.clone());
     }
     if scope == RemoveScope::Everything {
-        // A file outside appimage_dir, a symlink or a missing dir is kept, not an error.
-        if reject_symlink(target).is_ok() && ensure_inside(appimage_dir, target).is_ok() {
-            fs::remove_file(target)?;
-            r.deleted_file = Some(target.to_path_buf());
+        // A symlink, a file outside appimage_dir or no longer an AppImage, or a folder that
+        // is foreign or world-writable (the import checks, repeated) is kept, not an error.
+        let dir_ok = |home: &Path| {
+            matches!((fs::metadata(appimage_dir), fs::metadata(home)),
+                (Ok(d), Ok(h)) if d.uid() == h.uid() && d.mode() & 0o002 == 0)
+        };
+        let deletable = reject_symlink(target)
+            .ok()
+            .and_then(|_| ensure_inside(appimage_dir, target).ok())
+            .filter(|p| dir_ok(&dirs.home) && is_appimage(p).unwrap_or(false));
+        if let Some(p) = deletable {
+            fs::remove_file(&p)?;
+            r.deleted_file = Some(p);
         } else {
             r.kept_file = Some(target.to_path_buf());
         }
