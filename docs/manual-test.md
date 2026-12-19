@@ -5,9 +5,12 @@ Dieser Durchlauf prüft, was die automatischen Tests nicht können: Fenster, Kli
 **Vorbereitung**
 - Eine echte AppImage nach `~/Downloads/Foo.AppImage` legen und mit `chmod -x` nicht ausführbar machen, damit Schritt 3 etwas zeigt.
 - Im Projektordner `cargo run` starten.
+- Bei längerem Start erscheint ein Ladekreis, bis die Liste oder eine Fehlermeldung zu sehen ist. Bei schnellem Start darf die Liste sofort erscheinen.
 - Damit Desktop-Verknüpfungen sichtbar sind, muss in COSMIC der Inhalt des Schreibtischordners auf dem Desktop eingeblendet sein. Das geht über das Rechtsklick-Menü auf dem Desktop unter den Desktop-Ansichtsoptionen.
 
 ## AppImage
+
+Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in AliaDesk, im App-Menü und auf dem Schreibtisch vergleichen. Beim zweiten Import ein eigenes Symbol auswählen und dessen Vorrang prüfen. Ohne geeignetes Bild muss das Standardsymbol erscheinen.
 
 1. Oben auf **„+ Neu / AppImage“** klicken. Als Art steht **AppImage** da, „Desktop-Verknüpfung“ und „COSMIC-App-Menü“ sind angehakt.
 2. **„Datei wählen …“** klicken und die AppImage im Portal auswählen. Unter „Ziel“ erscheint der Pfad, als Name der Dateiname ohne `.AppImage`.
@@ -50,9 +53,15 @@ Dieser Durchlauf prüft, was die automatischen Tests nicht können: Fenster, Kli
 ## Installierte Apps und Einstellungen
 
 21. **Installierte App:** Bei z. B. Firefox den Schalter „Auf Desktop“ einschalten. Auf dem Schreibtisch erscheint eine Kopie mit dem Namen der App. Ausschalten, und die Kopie ist weg. Das Original in `/usr/share/applications` bleibt unberührt.
+    - Die Maus nach dem Klick stillhalten. Der Schalter gleitet bis zum Ende. Bei einem Fehler kehrt er zum ursprünglichen Stand zurück.
+    - **Fremde Datei im Weg** – Nur im getrennten Testprofil eine neue Datei mit dem Namen des Starters anlegen, etwa mit `(set -C && echo fremd > ~/Schreibtisch/firefox.desktop)`. Falls das Anlegen fehlschlägt, abbrechen und die vorhandene Datei unberührt lassen. Den Schalter einschalten. Die Meldung „Datei existiert bereits“ zeigt den Pfad. Die Datei enthält weiterhin `fremd`. Danach nur die selbst angelegte Testdatei entfernen.
 22. **Suche und Filter:**
+    - Schnell zwischen mehreren Filtern wechseln. Sieben gleich breite Felder bleiben sichtbar. Alle Symbole bleiben sichtbar. Nur die aktive Auswahl zeigt zusätzlich den Namen und die Akzentfarbe. Die kurze Überblendung muss beim letzten Filter enden. Bei hellem und dunklem Design, schmalem und breitem Fenster, auf Deutsch und Englisch prüfen. Auch mit Tab und Pfeiltasten testen.
+    - Fenster bis auf 360 Pixel verkleinern und wieder vergrößern. Auch bei eigenen und versteckten Apps mit langen Namen ohne Leerzeichen dürfen sich Texte und Bedienelemente nicht überdecken. Bearbeiten, Entfernen und „Auf Desktop“ müssen erreichbar bleiben.
+    - Bei mehr als 50 Apps die Fensterbreite so ändern, dass eine Beschreibung umbricht. Auch direkt danach und beim Neuladen mitten in der Liste müssen die Zeilen ohne Lücken oder Überschneidungen aufeinander folgen.
+    - Mit Mausrad und Touchpad bis ans Ende und zurück scrollen. Unten auf wenige Treffer filtern, Suche leeren und Fensterbreite ändern. Namen, Symbole und Schalter müssen zusammenpassen. Auch bei langen Beschreibungen auf leere oder überlappende Zeilen achten.
     - Tippen filtert sofort nach Name und Beschreibung.
-    - Die Filter Alle, Auf dem Desktop, System, Flatpak, Snap, AppImage und Eigene funktionieren.
+    - Die Filter Alle, Auf Desktop, System, Flatpak, Snap, AppImage und Eigene funktionieren.
     - Der gewählte Filter bleibt nach einem Neustart erhalten.
 23. **Einstellungen** über das Menüsymbol oben rechts:
     - Der AppImage-Ordner zeigt „~/Applications (Standard)“. Einen anderen Ordner wählen: Er bleibt nach einem Neustart erhalten.

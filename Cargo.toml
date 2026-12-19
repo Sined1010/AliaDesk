@@ -7,6 +7,9 @@ description = "Offline shortcut manager for the COSMIC desktop"
 publish = false
 
 [dependencies]
+iced_accessibility = { git = "https://github.com/pop-os/libcosmic.git", rev = "009fb9d4138f25615122c4ccc42d025472da9cdd", version = "=0.1.0" }
+squashfs_reader = "=0.1.1"
+png = "=0.18.1"
 i18n-embed = { version = "=0.16.0", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "=0.10.1"
 rust-embed = "=8.14.0"
@@ -21,7 +24,7 @@ version = "=1.0.0"
 git = "https://github.com/pop-os/libcosmic.git"
 rev = "009fb9d4138f25615122c4ccc42d025472da9cdd"
 default-features = false
-features = ["winit", "wayland", "tokio", "a11y", "dbus-config", "multi-window", "single-instance", "xdg-portal", "about"]
+features = ["winit", "wgpu", "wayland", "tokio", "a11y", "dbus-config", "multi-window", "single-instance", "xdg-portal", "about"]
 
 [dev-dependencies]
 tempfile = "=3.27.0"
@@ -39,4 +42,5 @@ assets = [
     ["resources/io.github.sined1010.AliaDesk.metainfo.xml", "usr/share/metainfo/io.github.sined1010.AliaDesk.metainfo.xml", "644"],
     ["resources/icons/hicolor/scalable/apps/io.github.sined1010.AliaDesk.svg", "usr/share/icons/hicolor/scalable/apps/io.github.sined1010.AliaDesk.svg", "644"],
     ["LICENSE", "usr/share/doc/aliadesk/copyright", "644"],
+    ["resources/filters/NOTICE", "usr/share/doc/aliadesk/filter-icons.txt", "644"],
 ]

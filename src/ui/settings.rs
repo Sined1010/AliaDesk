@@ -82,6 +82,8 @@ pub fn view<'a>(
         .push_maybe(dir_error.map(|e| warning(e.to_owned())))
         .push(
             widget::toggler(config.show_hidden)
+                .duration(super::SWITCH_TIME)
+                .spacing(8)
                 .label(fl!("show-hidden"))
                 .on_toggle(Message::SetShowHidden),
         )

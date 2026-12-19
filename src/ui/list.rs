@@ -5,7 +5,7 @@ use super::app::Message;
 use crate::core::entry::{AppEntry, Format};
 use crate::core::integration::{Location, Managed};
 use crate::fl;
-use cosmic::iced::{Alignment, Length};
+use cosmic::iced::{Alignment, Length, advanced::text::Wrapping};
 use cosmic::prelude::*;
 use cosmic::widget;
 
@@ -14,6 +14,7 @@ pub struct Row {
     pub app: AppEntry,
     /// Theme name or absolute file path, resolved once at load time.
     pub icon: String,
+    pub(super) handle: std::sync::OnceLock<widget::icon::Handle>,
     /// Our own entry (no `X-AliaDesk-Source`).
     pub own: bool,
     /// Own entries only: the menu file the desktop copy is made from.
@@ -88,6 +89,7 @@ pub fn build(
             };
             Row {
                 icon: icon(app.icon.as_deref()),
+                handle: Default::default(),
                 app,
                 own,
                 menu,
@@ -119,6 +121,7 @@ pub fn build(
         };
         rows.push(Row {
             icon: icon(app.icon.as_deref()),
+            handle: Default::default(),
             app,
             own: true,
             menu: None,
@@ -127,6 +130,62 @@ pub fn build(
     }
     rows.sort_by_cached_key(|r| r.app.name.to_lowercase());
     rows
+}
+
+// iced measures 50 items per pass and keeps the previous offsets until the
+// last pass. Independent sections finish in one pass, even after text reflows.
+#[derive(Default)]
+pub(super) struct Visible(Vec<cosmic::iced::widget::list::Content<usize>>);
+
+impl Visible {
+    pub fn new(indices: &[usize]) -> Self {
+        Self(
+            indices
+                .chunks(50)
+                .map(|part| part.iter().copied().collect())
+                .collect(),
+        )
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn view<'a>(
+        &'a self,
+        rows: &'a [Row],
+        enabled: bool,
+        idle: bool,
+        pending: Option<&'a str>,
+    ) -> Element<'a, Message> {
+        // Decide once per layout, using the space left inside the scrollable.
+        cosmic::iced::widget::responsive(move |size| {
+            let compact = size.width < 600.;
+            self.0
+                .iter()
+                .fold(
+                    widget::column::with_capacity(self.0.len()),
+                    |column, section| {
+                        column.push(cosmic::iced::widget::List::new(
+                            section,
+                            move |_, &index| {
+                                let row = &rows[index];
+                                let toggling = pending == Some(row.app.id.as_str());
+                                let mut item = widget::list_column();
+                                if compact {
+                                    let space = cosmic::theme::spacing();
+                                    item = item.list_item_padding([space.space_xxs, space.space_s]);
+                                }
+                                item.add(view(row, enabled, idle, toggling, compact)).into()
+                            },
+                        ))
+                    },
+                )
+                .into()
+        })
+        .height(Length::Shrink)
+        .into()
+    }
 }
 
 fn badge(format: Format) -> String {
@@ -141,15 +200,28 @@ fn badge(format: Format) -> String {
 
 /// One list row; the toggle is inactive unless `enabled` (desktop ready), edit and remove
 /// unless `idle` (they also work without a desktop folder).
-pub fn view(row: &Row, enabled: bool, idle: bool) -> Element<'_, Message> {
-    let icon = if row.icon.starts_with('/') {
-        widget::icon::from_path(row.icon.clone().into())
-    } else {
-        widget::icon::from_name(row.icon.as_str()).handle()
-    };
-    let mut text = widget::column::with_capacity(2).push(widget::text::body(&row.app.name));
+fn view(
+    row: &Row,
+    enabled: bool,
+    idle: bool,
+    toggling: bool,
+    compact: bool,
+) -> Element<'_, Message> {
+    let icon = row
+        .handle
+        .get_or_init(|| {
+            if row.icon.starts_with('/') {
+                widget::icon::from_path(row.icon.clone().into())
+            } else {
+                widget::icon::from_name(row.icon.as_str()).handle()
+            }
+        })
+        .clone()
+        .refreshed();
+    let mut text = widget::column::with_capacity(2)
+        .push(widget::text::body(&row.app.name).wrapping(Wrapping::WordOrGlyph));
     if let Some(c) = &row.app.comment {
-        text = text.push(widget::text::caption(c));
+        text = text.push(widget::text::caption(c).wrapping(Wrapping::WordOrGlyph));
     }
     let id = row.app.id.clone();
     let button = |icon: &'static str, tip: String, msg: Message| {
@@ -159,15 +231,30 @@ pub fn view(row: &Row, enabled: bool, idle: bool) -> Element<'_, Message> {
             widget::tooltip::Position::Bottom,
         )
     };
-    widget::row::with_capacity(7)
+    let space = cosmic::theme::spacing();
+    let info = widget::row::with_capacity(2)
         .push(widget::icon(icon).size(32))
         .push(text.width(Length::Fill))
-        .push_maybe(
-            row.app
-                .hidden
-                .then(|| widget::text::caption(fl!("hint-hidden"))),
+        .spacing(space.space_s)
+        .align_y(Alignment::Center);
+    let hidden = row
+        .app
+        .hidden
+        .then(|| widget::text::caption(fl!("hint-hidden")));
+    let format = widget::text::caption(badge(row.app.format));
+    let controls = if compact {
+        widget::row::with_capacity(4).push(
+            widget::column::with_capacity(2)
+                .push(format)
+                .push_maybe(hidden)
+                .width(Length::Fill),
         )
-        .push(widget::text::caption(badge(row.app.format)))
+    } else {
+        widget::row::with_capacity(5)
+            .push_maybe(hidden)
+            .push(format)
+    };
+    let controls = controls
         .push_maybe(row.own.then(|| {
             button(
                 "edit-symbolic",
@@ -183,13 +270,29 @@ pub fn view(row: &Row, enabled: bool, idle: bool) -> Element<'_, Message> {
             )
         }))
         .push(
-            widget::toggler(row.on_desktop())
+            widget::toggler(row.on_desktop() ^ toggling)
+                .duration(super::SWITCH_TIME)
+                .spacing(8)
                 .label(fl!("toggle-desktop"))
-                .on_toggle_maybe(enabled.then_some(move |on| Message::Toggle(id.clone(), on))),
+                .on_toggle_maybe(
+                    (enabled || toggling).then_some(move |on| Message::Toggle(id.clone(), on)),
+                ),
         )
-        .spacing(cosmic::theme::spacing().space_s)
-        .align_y(Alignment::Center)
-        .into()
+        .spacing(if compact {
+            space.space_xxs
+        } else {
+            space.space_s
+        })
+        .align_y(Alignment::Center);
+    if compact {
+        widget::column::with_capacity(2)
+            .push(info)
+            .push(controls)
+            .spacing(space.space_xxs)
+            .into()
+    } else {
+        info.push(controls).into()
+    }
 }
 
 #[cfg(test)]
@@ -230,6 +333,108 @@ mod tests {
 
     fn rows(apps: Vec<AppEntry>, managed: &[Managed]) -> Vec<Row> {
         build(apps, managed, |i| i.unwrap_or("fallback").into())
+    }
+
+    use cosmic::iced::{
+        Size,
+        advanced::{layout, renderer::Headless, widget::Tree},
+    };
+
+    fn renderer() -> cosmic::Renderer {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(cosmic::Renderer::new(
+                Default::default(),
+                14.into(),
+                Some("tiny-skia"),
+            ))
+            .unwrap()
+    }
+
+    #[test]
+    fn compact_row_wraps_unbroken_text_above_all_actions() {
+        let renderer = renderer();
+        let mut entry = app("test", "/app");
+        entry.name = "W".repeat(80);
+        entry.comment = Some("m".repeat(100));
+        entry.format = Format::AppImage;
+        entry.hidden = true;
+        let entries = rows(vec![entry], &[m("/app", Location::Menu, None, None)]);
+        let mut item = view(&entries[0], true, true, false, true);
+        let mut tree = Tree::new(&item);
+        // 360 logical pixels minus the outer and inner margins.
+        let limits = layout::Limits::new(Size::ZERO, Size::new(296., f32::INFINITY));
+        let node = item.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let [info, controls] = node.children() else {
+            panic!("expected stacked controls")
+        };
+        assert!(info.bounds().y + info.size().height <= controls.bounds().y);
+        let text = &info.children()[1];
+        for line in text.children() {
+            assert!(line.size().height > 32., "unbroken text did not wrap");
+            assert!(line.size().width <= text.size().width);
+        }
+        assert_eq!(controls.children().len(), 4);
+        let mut right = 0.;
+        for control in controls.children() {
+            let bounds = control.bounds();
+            assert!(bounds.x >= right && bounds.width > 0.);
+            right = bounds.x + bounds.width;
+        }
+        assert!(right <= limits.max().width);
+    }
+
+    #[test]
+    fn resize_measures_all_rows_before_display() {
+        let renderer = renderer();
+        for count in [50, 51, 123] {
+            let mut entries = rows(
+                (0..count)
+                    .map(|i| {
+                        let mut a = app(&format!("app-{i:03}"), "/app");
+                        if matches!(i, 6 | 49 | 50) {
+                            a.name.push_str(&"W".repeat(48));
+                            a.comment = Some(
+                                "Long description with words that wrap when resized. ".repeat(3),
+                            );
+                            a.format = Format::AppImage;
+                            a.hidden = true;
+                        }
+                        a
+                    })
+                    .collect(),
+                &[],
+            );
+            for entry in &mut entries {
+                entry.own = entry.app.hidden;
+            }
+            let visible = Visible::new(&(0..count).collect::<Vec<_>>());
+            let mut list = visible.view(&entries, true, true, None);
+            let mut tree = Tree::new(&list);
+            let mut measure = |width| {
+                let limits = layout::Limits::new(Size::ZERO, Size::new(width, f32::INFINITY));
+                let layout = list.as_widget_mut().layout(&mut tree, &renderer, &limits);
+                let mut bottom = 0.;
+                let sections = layout.children()[0].children();
+                assert_eq!(sections.len(), count.div_ceil(50));
+                for section in sections {
+                    let bounds = section.bounds();
+                    assert_eq!(bounds.y, bottom, "gap or overlap at section boundary");
+                    assert!(bounds.height > 0.);
+                    bottom = bounds.y + bounds.height;
+                }
+                assert_eq!(bottom, layout.size().height);
+                bottom
+            };
+
+            let wide = measure(1100.);
+            assert!(wide > 0., "empty first frame for {count} rows");
+            let narrow = measure(328.);
+            assert!(narrow > wide, "stale positions for {count} rows");
+            assert!(measure(599.) > measure(600.));
+            assert_eq!(measure(1100.), wide);
+        }
     }
 
     #[test]

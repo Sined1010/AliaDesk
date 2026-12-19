@@ -15,6 +15,8 @@
     <p xml:lang="de">AliaDesk listet die installierten Apps auf und legt auf Wunsch eine Verknüpfung auf den Desktop oder ins App-Menü. Auch für AppImage-Dateien lassen sich Starter anlegen.</p>
     <p xml:lang="de">Die App arbeitet vollständig offline: kein Netzwerkcode, keine Telemetrie, nichts wird jemals ausgeführt.</p>
   </description>
+  <url type="homepage">https://github.com/Sined1010/AliaDesk</url>
+  <url type="bugtracker">https://github.com/Sined1010/AliaDesk/issues</url>
   <launchable type="desktop-id">io.github.sined1010.AliaDesk.desktop</launchable>
   <provides>
     <id>com.system76.CosmicApplication</id>
@@ -33,4 +35,7 @@
     <control>pointing</control>
   </supports>
   <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-13"/>
+  </releases>
 </component>

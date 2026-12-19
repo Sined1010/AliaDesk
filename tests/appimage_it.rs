@@ -417,3 +417,83 @@ fn move_whose_source_cannot_be_removed_leaves_no_copy() {
     assert!(!f.ai_dir().join("App.AppImage").exists());
     assert!(list_managed(&f.dirs()).is_empty());
 }
+
+// Minimal Type 2 image with one uncompressed SquashFS file, a 1x1 PNG.
+fn with_icon() -> Vec<u8> {
+    let mut image = fake(2);
+    image[40] = 64;
+    let mut sb = [0u8; 96];
+    sb[..4].copy_from_slice(b"hsqs");
+    sb[4] = 2;
+    sb[13] = 16; // 4096 byte blocks
+    sb[20] = 1;
+    sb[22] = 12;
+    sb[28] = 4;
+    sb[40..48].copy_from_slice(&264u64.to_le_bytes());
+    sb[64] = 164; // inode table
+    sb[72] = 234; // directory
+    sb[88..].fill(255);
+    image.extend(sb);
+    image.extend([
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 4,
+        0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99, 100, 248, 15, 0, 1, 5,
+        1, 1, 39, 24, 227, 102, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ]);
+    let mut inodes = [0u8; 68];
+    inodes[0] = 1; // root
+    inodes[24] = 31;
+    inodes[32] = 2; // regular file
+    inodes[48] = 96;
+    inodes[52..56].fill(255);
+    inodes[60] = 68;
+    inodes[64..].copy_from_slice(&[68, 0, 0, 1]);
+    image.extend([68, 128]);
+    image.extend(inodes);
+    image.extend([28, 128]);
+    image.extend([0; 12]);
+    image.extend([32, 0, 0, 0, 2, 0, 7, 0]);
+    image.extend(b".DirIcon");
+    image
+}
+
+#[test]
+fn embedded_icon_is_shared_and_manual_icon_wins() {
+    let fx = Fx::new();
+    let src = fx.image("dl/Test.AppImage");
+    let image = with_icon();
+    fs::write(&src, &image).unwrap();
+    let mut options = opts(Placement::InPlace);
+    let imported = import(&fx.dirs(), &fx.ai_dir(), &src, &options).unwrap();
+    let icon = |p: &Path| {
+        fs::read_to_string(p)
+            .unwrap()
+            .lines()
+            .find_map(|s| s.strip_prefix("Icon="))
+            .unwrap()
+            .to_owned()
+    };
+    let saved = icon(&imported.entries[0]);
+    assert_eq!(saved, icon(&imported.entries[1]));
+    assert_eq!(fs::read(&saved).unwrap(), &image[160..228]);
+    let manual = fx.p("dl/chosen.png");
+    fs::copy(&saved, &manual).unwrap();
+    options.icon = Some(manual.display().to_string());
+    let second = import(&fx.dirs(), &fx.ai_dir(), &src, &options).unwrap();
+    assert_eq!(icon(&second.entries[0]), manual.display().to_string());
+}
+
+#[test]
+fn broken_embedded_image_keeps_default_icon() {
+    let fx = Fx::new();
+    let src = fx.image("dl/Test.AppImage");
+    let mut image = with_icon();
+    image[205] ^= 1; // corrupt the pixel data, leave the header intact
+    fs::write(&src, image).unwrap();
+    let imported = import(&fx.dirs(), &fx.ai_dir(), &src, &opts(Placement::Copy)).unwrap();
+    assert!(
+        fs::read_to_string(&imported.entries[0])
+            .unwrap()
+            .contains("Icon=application-x-executable\n")
+    );
+    assert!(!fx.dirs().data_home.join("aliadesk-icons").exists());
+}

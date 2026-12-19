@@ -29,8 +29,6 @@ use std::{io, path::PathBuf, sync::Arc};
 
 /// The one dialog slot.
 enum Dialog {
-    /// App id and existing path waiting for the overwrite confirmation of a desktop link.
-    Overwrite(String, PathBuf),
     Form(Box<Draft>),
     Manage(Manage),
 }
@@ -42,6 +40,9 @@ pub struct AppModel {
     /// Filter bar; its active item is the current filter.
     filters: segmented_button::SingleSelectModel,
     rows: Vec<Row>,
+    visible: list::Visible,
+    /// A desktop switch in flight. The next scan supplies the confirmed state.
+    pending_toggle: Option<String>,
     /// Search text, RAM only.
     query: String,
     /// `None` until the first scan finished.
@@ -73,8 +74,8 @@ pub enum Message {
     ConfirmOverwrite(bool),
     Reload,
     Loaded(Result<(Vec<Row>, DesktopStatus), Arc<CoreError>>),
-    /// A file operation finished; with an app id, `Exists` asks to overwrite.
-    Done(Option<String>, Result<(), Arc<CoreError>>),
+    /// A file operation finished.
+    Done(Result<(), Arc<CoreError>>),
     UpdateConfig(Config),
     CloseToast(ToastId),
     OpenNew,
@@ -146,6 +147,8 @@ impl cosmic::Application for AppModel {
             config_handle,
             filters,
             rows: Vec::new(),
+            visible: list::Visible::default(),
+            pending_toggle: None,
             query: String::new(),
             status: None,
             busy: true,
@@ -215,7 +218,6 @@ impl cosmic::Application for AppModel {
 
     fn dialog(&self) -> Option<Element<'_, Self::Message>> {
         Some(match self.dialog.as_ref()? {
-            Dialog::Overwrite(_, path) => overwrite_dialog(path),
             Dialog::Form(d) => match &d.overwrite {
                 Some(path) => overwrite_dialog(path),
                 None => new_dialog::view(d, &self.type_labels, &self.category_labels, self.busy),
@@ -226,7 +228,6 @@ impl cosmic::Application for AppModel {
 
     fn view(&self) -> Element<'_, Self::Message> {
         let space = cosmic::theme::spacing();
-        let filter = self.filter();
         let enabled = !self.busy && matches!(self.status, Some(DesktopStatus::Ready(_)));
         let banner = match &self.status {
             Some(DesktopStatus::Missing(None)) => Some(fl!("banner-desktop-missing")),
@@ -240,31 +241,30 @@ impl cosmic::Application for AppModel {
             )),
             _ => None,
         };
-        let visible: Vec<&Row> = self
-            .rows
-            .iter()
-            .filter(|r| {
-                filter::matches(
-                    &r.app,
-                    r.on_desktop(),
-                    r.own,
-                    &self.query,
-                    filter,
-                    self.config.show_hidden,
-                )
-            })
-            .collect();
-        let list: Element<_> = if visible.is_empty() && self.status.is_some() {
+        let list: Element<_> = if self.status.is_none() && self.busy {
+            widget::container(
+                widget::column::with_capacity(2)
+                    .push(widget::indeterminate_circular().size(36.).bar_height(3.))
+                    .push(widget::text::body(fl!("loading-apps")))
+                    .spacing(space.space_s)
+                    .align_x(cosmic::iced::Alignment::Center),
+            )
+            .center(Length::Fill)
+            .into()
+        } else if self.visible.is_empty() && self.status.is_some() {
             widget::text::body(fl!("list-empty")).into()
         } else {
-            visible
-                .into_iter()
-                .fold(widget::list_column(), |c, r| {
-                    c.add(list::view(r, enabled, !self.busy))
-                })
-                .apply(widget::scrollable)
+            super::wheel::smooth(
+                widget::scrollable(self.visible.view(
+                    &self.rows,
+                    enabled,
+                    !self.busy,
+                    self.pending_toggle.as_deref(),
+                ))
                 .height(Length::Fill)
-                .into()
+                .into(),
+                self.pending_toggle.is_some(),
+            )
         };
         let content = widget::column::with_capacity(4)
             .push_maybe(banner.map(|b| {
@@ -280,10 +280,7 @@ impl cosmic::Application for AppModel {
                     .on_input(Message::Search)
                     .on_clear(Message::Search(String::new())),
             )
-            .push(
-                widget::segmented_control::horizontal(&self.filters)
-                    .on_activate(Message::SetFilter),
-            )
+            .push(super::filter_bar::view(&self.filters))
             .push(list)
             .spacing(space.space_s)
             .padding(space.space_s);
@@ -298,9 +295,13 @@ impl cosmic::Application for AppModel {
 
     fn update(&mut self, message: Self::Message) -> Task<cosmic::Action<Self::Message>> {
         match message {
-            Message::Search(q) => self.query = q,
+            Message::Search(q) => {
+                self.query = q;
+                self.refresh_list();
+            }
             Message::SetFilter(id) => {
                 self.filters.activate(id);
+                self.refresh_list();
                 let key = self.filter().key().to_owned();
                 if let Some(h) = &self.config_handle {
                     let _ = self.config.set_filter(h, key); // nothing to show if it fails
@@ -316,6 +317,7 @@ impl cosmic::Application for AppModel {
                     self.filters.activate(id);
                 }
                 self.config = config;
+                self.refresh_list();
                 // the AppImage folder may have changed: an open overwrite question is void
                 if let Some(Dialog::Form(d)) = &mut self.dialog {
                     d.overwrite = None;
@@ -328,25 +330,29 @@ impl cosmic::Application for AppModel {
             }
             Message::Reload => {}
             Message::Loaded(Ok((rows, status))) => {
+                // Keep native switch animation state if the row layout is unchanged.
+                let same_layout = self.rows.len() == rows.len()
+                    && self.rows.iter().zip(&rows).all(|(a, b)| {
+                        a.app == b.app
+                            && a.own == b.own
+                            && (self.filter() != Filter::OnDesktop
+                                || a.on_desktop() == b.on_desktop())
+                    });
+                self.pending_toggle = None;
                 self.rows = rows;
+                if !same_layout {
+                    self.refresh_list();
+                }
                 self.status = Some(status);
                 self.busy = false;
             }
             Message::Loaded(Err(e)) => {
+                self.pending_toggle = None;
                 self.busy = false;
                 return self.toast(error_text(&e));
             }
             Message::Toggle(id, on) => return self.toggle(id, on),
             Message::ConfirmOverwrite(yes) => match self.dialog.take() {
-                Some(Dialog::Overwrite(id, path)) => {
-                    if yes && let Some(row) = self.row(&id) {
-                        self.busy = true;
-                        // a different target (desktop folder changed meanwhile) asks again
-                        return op(Some(id), move |d| {
-                            integration::link_app(d, &row.app, Some(&path)).map(drop)
-                        });
-                    }
-                }
                 Some(Dialog::Form(mut d)) => {
                     let confirmed = d.overwrite.take();
                     self.dialog = Some(Dialog::Form(d));
@@ -356,7 +362,7 @@ impl cosmic::Application for AppModel {
                 }
                 other => self.dialog = other,
             },
-            Message::Done(confirm, result) => return self.done(confirm, result),
+            Message::Done(result) => return self.done(result),
             Message::CloseToast(id) => self.toasts.remove(id),
             Message::OpenNew if !self.busy => return self.open_form(Draft::new(Type::AppImage)),
             Message::Edit(id) if !self.busy => {
@@ -491,7 +497,7 @@ impl cosmic::Application for AppModel {
             Message::ConfirmRemove if !self.busy => match self.dialog.take() {
                 Some(Dialog::Manage(Manage::Remove(row))) => {
                     self.busy = true;
-                    return op(None, move |_| {
+                    return op(move |_| {
                         row.menu
                             .iter()
                             .chain(&row.desktop)
@@ -510,7 +516,7 @@ impl cosmic::Application for AppModel {
                     Some(p) => self.toast(fl!("kept-file", path = p.display().to_string())),
                     None => Task::none(),
                 };
-                return Task::batch([note, self.done(None, result.map(drop))]);
+                return Task::batch([note, self.done(result.map(drop))]);
             }
             Message::CloseDialog => {
                 self.dialog = None;
@@ -520,12 +526,15 @@ impl cosmic::Application for AppModel {
                 let show = !self.core.window.show_context;
                 self.set_show_context(show);
             }
-            Message::SetShowHidden(on) => match &self.config_handle {
-                Some(h) => {
-                    let _ = self.config.set_show_hidden(h, on); // nothing to show if it fails
+            Message::SetShowHidden(on) => {
+                match &self.config_handle {
+                    Some(h) => {
+                        let _ = self.config.set_show_hidden(h, on); // nothing to show if it fails
+                    }
+                    None => self.config.show_hidden = on,
                 }
-                None => self.config.show_hidden = on,
-            },
+                self.refresh_list();
+            }
             Message::ScanAppImages => {
                 let dir = self.config.appimage_dir.clone();
                 return blocking(
@@ -578,6 +587,27 @@ impl AppModel {
         )
     }
 
+    fn refresh_list(&mut self) {
+        let filter = self.filter();
+        let indices: Vec<_> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                filter::matches(
+                    &r.app,
+                    r.on_desktop(),
+                    r.own,
+                    &self.query,
+                    filter,
+                    self.config.show_hidden,
+                )
+                .then_some(i)
+            })
+            .collect();
+        self.visible = list::Visible::new(&indices);
+    }
+
     fn filter(&self) -> Filter {
         self.filters
             .active_data::<Filter>()
@@ -600,17 +630,9 @@ impl AppModel {
         }
     }
 
-    fn done(
-        &mut self,
-        confirm: Option<String>,
-        result: Result<(), Arc<CoreError>>,
-    ) -> Task<cosmic::Action<Message>> {
-        if let (Some(id), Err(e)) = (confirm, &result)
-            && let CoreError::Exists(path) = &**e
-        {
-            self.busy = false;
-            self.dialog = Some(Dialog::Overwrite(id, path.clone()));
-            return Task::none();
+    fn done(&mut self, result: Result<(), Arc<CoreError>>) -> Task<cosmic::Action<Message>> {
+        if result.is_err() {
+            self.pending_toggle = None;
         }
         let toast = match result {
             Ok(()) => Task::none(),
@@ -710,21 +732,21 @@ impl AppModel {
             return Task::none();
         };
         let task = match (row.own, on, row.menu, row.desktop) {
-            (false, true, ..) => op(Some(id), move |d| {
-                integration::link_app(d, &row.app, None).map(drop)
-            }),
-            (false, false, ..) => op(None, move |d| integration::unlink_app(d, &id)),
+            // a foreign file of the same name is never replaced: `Exists` shows as a toast
+            (false, true, ..) => op(move |d| integration::link_app(d, &row.app).map(drop)),
+            (false, false, ..) => op(move |d| integration::unlink_app(d, &row.app.id)),
             // desktop-only (web link, file, folder, ...): switching off deletes it, so ask first
             (true, false, None, Some(_)) => {
                 self.open_manage(&id);
                 return Task::none();
             }
-            (true, false, _, Some(desk)) => op(None, move |_| integration::remove(&desk)),
-            (true, true, Some(menu), None) => op(None, move |d| {
+            (true, false, _, Some(desk)) => op(move |_| integration::remove(&desk)),
+            (true, true, Some(menu), None) => op(move |d| {
                 integration::create(d, &integration::load(&menu)?, true, false).map(drop)
             }),
             _ => return Task::none(),
         };
+        self.pending_toggle = Some(id);
         self.busy = true;
         task
     }
@@ -761,6 +783,21 @@ fn load() -> Task<cosmic::Action<Message>> {
             let locales = freedesktop_desktop_entry::get_languages_from_env();
             let managed = integration::list_managed(dirs);
             let rows = list::build(scanner::scan(dirs, &locales), &managed, icon_or_fallback);
+            // Older shortcuts keep their original files. Preview their icon in memory only.
+            for row in &rows {
+                if row.own
+                    && row.icon == crate::core::icons::FALLBACK_ICON
+                    && let Some(entry) = row
+                        .menu
+                        .as_ref()
+                        .or(row.desktop.as_ref())
+                        .filter(|m| m.appimage)
+                    && let Some(path) = entry.exec_target.as_deref().filter(|p| p.is_absolute())
+                    && let Some(bytes) = crate::core::appimage_icon::preview(path)
+                {
+                    let _ = row.handle.set(widget::icon::from_raster_bytes(bytes));
+                }
+            }
             Ok((rows, integration::desktop_status(dirs)))
         },
         Message::Loaded,
@@ -768,10 +805,9 @@ fn load() -> Task<cosmic::Action<Message>> {
 }
 
 fn op(
-    confirm: Option<String>,
     work: impl FnOnce(&XdgDirs) -> error::Result<()> + Send + 'static,
 ) -> Task<cosmic::Action<Message>> {
-    blocking(work, move |r| Message::Done(confirm, r))
+    blocking(work, Message::Done)
 }
 
 /// Background check of the form's file (execute bit) and icon (`check_icon`).

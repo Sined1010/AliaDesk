@@ -29,8 +29,23 @@ pub fn check_icon(value: &str) -> IconCheck {
         .map(str::to_ascii_lowercase);
     match ext.as_deref() {
         Some("svg" | "png" | "xpm") => IconCheck::File(p.to_path_buf()),
+        None if extensionless_png(p) => IconCheck::File(p.to_path_buf()),
         _ => IconCheck::Unsupported(p.to_path_buf()),
     }
+}
+
+// Some AppImage managers publish PNGs with just the application name.
+fn extensionless_png(path: &Path) -> bool {
+    use std::io::Read;
+    const MAX: u64 = 2 * 1024 * 1024;
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX + 1)
+        .read_to_end(&mut bytes)
+        .is_ok_and(|n| n as u64 <= MAX)
+        && super::appimage_icon::is_png(&bytes)
 }
 
 pub fn icon_or_fallback(value: Option<&str>) -> String {
@@ -45,6 +60,21 @@ pub fn icon_or_fallback(value: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extensionless_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drift");
+        let mut bytes = Vec::new();
+        {
+            let mut writer = png::Encoder::new(&mut bytes, 1, 1).write_header().unwrap();
+            writer.write_image_data(&[0]).unwrap();
+        }
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(icon_or_fallback(path.to_str()), path.to_str().unwrap());
+        std::fs::write(&path, b"not a PNG").unwrap();
+        assert_eq!(icon_or_fallback(path.to_str()), FALLBACK_ICON);
+    }
 
     #[test]
     fn icon_checks() {

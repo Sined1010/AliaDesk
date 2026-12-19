@@ -3,6 +3,7 @@ app-comment = Offline shortcut manager for the COSMIC desktop
 app-keywords = shortcut;desktop;launcher;appimage;
 
 search-placeholder = Search apps
+loading-apps = Loading apps…
 filter-all = All
 filter-on-desktop = On desktop
 filter-system = System
@@ -57,6 +58,7 @@ url-invalid = Only http:// and https:// with a host name, without spaces.
 name = Name
 icon = Icon
 icon-default = Default icon
+icon-auto = Use the embedded PNG icon if available
 icon-warning = This icon cannot be shown. Allowed are .svg, .png and .xpm.
 icon-filter = Icons (SVG, PNG, XPM)
 placement = Location

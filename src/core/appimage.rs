@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! AppImage lifecycle. Files are only inspected (first 16 bytes), never executed.
+//! AppImage lifecycle. Files are inspected for their header and optional icon, never executed.
 use super::{
     entry::{Kind, NewEntry},
     error::{CoreError, Result},
@@ -114,7 +114,7 @@ pub fn import(
             t
         }
     };
-    let entry = entry(&target);
+    let mut entry = entry(&target);
     match o.placement {
         Placement::InPlace => {}
         Placement::Move => move_into(src, &target, o.overwrite_appimage)?,
@@ -126,6 +126,9 @@ pub fn import(
                 Placement::InPlace => add_exec(&src_file, &src_meta)?,
                 _ => make_executable(&target)?,
             }
+        }
+        if entry.icon.is_none() {
+            entry.icon = super::appimage_icon::save(&src_file, dirs);
         }
         integration::create(dirs, &entry, o.desktop, o.menu)
     })();

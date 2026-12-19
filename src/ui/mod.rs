@@ -2,11 +2,15 @@
 
 mod app;
 pub mod config;
+mod filter_bar;
 pub mod i18n;
 mod list;
 mod manage_dialog;
 mod new_dialog;
 mod settings;
+mod wheel;
+
+const SWITCH_TIME: std::time::Duration = std::time::Duration::from_millis(170);
 
 /// Starts the window and runs the event loop.
 pub fn run() -> cosmic::iced::Result {

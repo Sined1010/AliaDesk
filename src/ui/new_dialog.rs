@@ -9,7 +9,7 @@ use crate::core::generator::CATEGORIES;
 use crate::core::integration::{Location, Managed};
 use crate::core::sanitize::validate_url;
 use crate::fl;
-use cosmic::iced::Length;
+use cosmic::iced::{Length, Padding};
 use cosmic::prelude::*;
 use cosmic::widget;
 use std::path::{Path, PathBuf};
@@ -343,10 +343,11 @@ pub fn view<'a>(
     let mut col = widget::column::with_capacity(16).spacing(space.space_xs);
     if new {
         let i = Type::ALL.iter().position(|t| *t == d.ty);
-        col = col.push(widget::settings::item(
-            fl!("type"),
-            widget::dropdown(types, i, |i| Message::Form(Field::Type(i))),
-        ));
+        col = col
+            .push(widget::text::heading(fl!("type")))
+            .push(widget::dropdown(types, i, |i| {
+                Message::Form(Field::Type(i))
+            }));
     }
     col = match d.ty {
         Type::Url => col.push(
@@ -389,9 +390,13 @@ pub fn view<'a>(
         }));
     col = col
         .push(widget::text::heading(fl!("icon")))
-        .push(widget::text::body(
-            d.icon.clone().unwrap_or_else(|| fl!("icon-default")),
-        ))
+        .push(widget::text::body(d.icon.clone().unwrap_or_else(|| {
+            if new && d.ty == Type::AppImage {
+                fl!("icon-auto")
+            } else {
+                fl!("icon-default")
+            }
+        })))
         .push_maybe(d.icon_warning.then(|| warning(fl!("icon-warning"))))
         .push(icon_buttons);
     if new && d.ty == Type::AppImage {
@@ -443,12 +448,11 @@ pub fn view<'a>(
             );
     }
     if d.menu && d.menu_shown() {
-        col = col.push(widget::settings::item(
-            fl!("category"),
-            widget::dropdown(categories, d.category_index(), |i| {
+        col = col
+            .push(widget::text::heading(fl!("category")))
+            .push(widget::dropdown(categories, d.category_index(), |i| {
                 Message::Form(Field::Category(i))
-            }),
-        ));
+            }));
     }
     col = col.push_maybe(d.error.clone().map(warning));
     let save = d.plan().is_some() && !busy;
@@ -458,7 +462,16 @@ pub fn view<'a>(
         } else {
             fl!("edit-title")
         })
-        .control(widget::scrollable(col).height(Length::Shrink))
+        // Fill: the scroll area gets only what is left after the button row, so Save/Cancel
+        // stay visible; right padding keeps the scrollbar off the inputs
+        .control(
+            widget::scrollable(col.padding(Padding {
+                right: space.space_m.into(),
+                ..Padding::ZERO
+            }))
+            .height(Length::Fill),
+        )
+        .max_height(720.0)
         .primary_action(
             widget::button::suggested(fl!("save")).on_press_maybe(save.then_some(Message::Submit)),
         )
@@ -821,6 +834,7 @@ mod tests {
             let _ = view(&d, &labels[..4], &labels, true);
         }
         let row = super::super::list::Row {
+            handle: Default::default(),
             app: crate::core::entry::AppEntry {
                 id: "a".into(),
                 name: "A".into(),

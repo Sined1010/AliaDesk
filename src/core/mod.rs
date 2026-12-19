@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pub mod appimage;
+pub(crate) mod appimage_icon;
 pub mod entry;
 pub mod error;
 pub mod escape;

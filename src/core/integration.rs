@@ -147,20 +147,20 @@ pub fn list_managed(dirs: &XdgDirs) -> Vec<Managed> {
     out
 }
 
-/// `confirmed`: the exact path the user agreed to overwrite; any other target is never overwritten.
-pub fn link_app(dirs: &XdgDirs, app: &AppEntry, confirmed: Option<&Path>) -> Result<PathBuf> {
+/// Never replaces an existing file: a foreign file of the same name gives `Exists`.
+pub fn link_app(dirs: &XdgDirs, app: &AppEntry) -> Result<PathBuf> {
     let DesktopStatus::Ready(d) = desktop_status(dirs) else {
         return Err(CoreError::DesktopUnavailable);
     };
     let id = sanitize_file_name(&app.id)?;
     let text = render_copy(&fs::read_to_string(&app.path)?, &id)?;
     let target = d.join(&id);
-    let ow = if confirmed == Some(target.as_path()) {
-        Overwrite::Confirmed
-    } else {
-        Overwrite::Never
-    };
-    write_atomic(&target, text.as_bytes(), Location::Desktop.mode(), ow)?;
+    write_atomic(
+        &target,
+        text.as_bytes(),
+        Location::Desktop.mode(),
+        Overwrite::Never,
+    )?;
     Ok(target)
 }
 
