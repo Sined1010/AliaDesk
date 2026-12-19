@@ -20,5 +20,5 @@ pub fn run() -> cosmic::iced::Result {
             .min_width(360.0)
             .min_height(180.0),
     );
-    cosmic::app::run::<app::AppModel>(settings, ())
+    cosmic::app::run_single_instance::<app::AppModel>(settings, app::Flags)
 }

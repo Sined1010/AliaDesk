@@ -73,7 +73,7 @@ pub fn view<'a>(
         .push_maybe(config.appimage_dir.is_some().then(|| {
             widget::button::standard(fl!("appimage-dir-reset")).on_press(Message::ResetAppImageDir)
         }));
-    widget::column::with_capacity(9)
+    widget::column::with_capacity(10)
         .spacing(space.space_s)
         .push(widget::text::heading(fl!("appimage-dir")))
         .push(widget::text::body(dir))
@@ -89,6 +89,7 @@ pub fn view<'a>(
         )
         .push(widget::button::standard(fl!("scan")).on_press(Message::ScanAppImages))
         .push_maybe(found.map(|f: Element<'a, Message>| f))
+        .push(widget::button::text(fl!("about")).on_press(Message::ShowAbout))
         .into()
 }
 

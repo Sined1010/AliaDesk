@@ -10,7 +10,7 @@ AliaDesk is built to work strictly offline.
 
 ## What it does use
 
-- **Local Unix sockets only:** the D-Bus session bus (XDG file-chooser portal, `cosmic-settings-daemon`) and the accessibility bus. These are local inter-process connections, not network traffic.
+- **Local Unix sockets only:** the D-Bus session bus (XDG file-chooser portal, `cosmic-settings-daemon`, and the name `io.github.sined1010.AliaDesk`, so a second start is handed to the running window instead of opening another) and the accessibility bus. These are local inter-process connections, not network traffic.
 
 ## What it stores
 

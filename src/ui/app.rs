@@ -21,11 +21,25 @@ use cosmic::dialog::file_chooser::{self, FileFilter};
 use cosmic::iced::{Length, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget::{
-    self, segmented_button,
+    self,
+    about::About,
+    segmented_button,
     toaster::{Toast, ToastId, Toasts},
 };
 use std::os::unix::fs::PermissionsExt;
 use std::{collections::HashSet, io, path::PathBuf, sync::Arc};
+
+/// Start flags; empty, but single-instance launching needs a `CosmicFlags` type.
+#[derive(Clone, Debug, Default)]
+pub struct Flags;
+
+impl cosmic::app::CosmicFlags for Flags {
+    type SubCommand = String;
+    type Args = Vec<String>;
+}
+
+/// Id of the search field, for Ctrl+F.
+const SEARCH_ID: &str = "search";
 
 /// The one dialog slot.
 enum Dialog {
@@ -66,6 +80,9 @@ pub struct AppModel {
     type_labels: Vec<String>,
     category_labels: Vec<String>,
     toasts: Toasts<Message>,
+    about: About,
+    /// The context drawer shows the about page instead of the settings.
+    about_open: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +121,7 @@ pub enum Message {
     RemovedAppImage(Result<Removed, Arc<CoreError>>),
     CloseDialog,
     ToggleSettings,
+    ShowAbout,
     SetShowHidden(bool),
     ScanAppImages,
     Scanned(Vec<PathBuf>),
@@ -113,7 +131,7 @@ pub enum Message {
 
 impl cosmic::Application for AppModel {
     type Executor = cosmic::executor::Default;
-    type Flags = ();
+    type Flags = Flags;
     type Message = Message;
 
     const APP_ID: &'static str = "io.github.sined1010.AliaDesk";
@@ -166,6 +184,12 @@ impl cosmic::Application for AppModel {
                 .chain(CATEGORIES.into_iter().map(category_label))
                 .collect(),
             toasts: Toasts::new(Message::CloseToast),
+            about: About::default()
+                .name(fl!("app-title"))
+                .icon(widget::icon::from_name(Self::APP_ID))
+                .version(env!("CARGO_PKG_VERSION"))
+                .comments(fl!("about-comments")),
+            about_open: false,
         };
         let title = app.update_title();
         let check = app.check_dir();
@@ -204,7 +228,21 @@ impl cosmic::Application for AppModel {
     }
 
     fn context_drawer(&self) -> Option<cosmic::app::ContextDrawer<'_, Self::Message>> {
-        self.core.window.show_context.then(|| {
+        if !self.core.window.show_context {
+            return None;
+        }
+        if self.about_open {
+            // no links on the page, so the url callback is never called
+            return Some(
+                cosmic::app::context_drawer::about(
+                    &self.about,
+                    |_| Message::ToggleSettings,
+                    Message::ToggleSettings,
+                )
+                .title(fl!("about")),
+            );
+        }
+        Some({
             cosmic::app::context_drawer(
                 settings::view(
                     &self.config,
@@ -217,6 +255,20 @@ impl cosmic::Application for AppModel {
             )
             .title(fl!("settings"))
         })
+    }
+
+    fn on_escape(&mut self) -> Task<cosmic::Action<Self::Message>> {
+        match escape_message(self.dialog.as_ref(), self.core.window.show_context) {
+            Some(m) => self.update(m),
+            None => Task::none(),
+        }
+    }
+
+    fn on_search(&mut self) -> Task<cosmic::Action<Self::Message>> {
+        if self.dialog.is_some() {
+            return Task::none(); // the search field is behind the dialog
+        }
+        widget::text_input::focus(widget::Id::new(SEARCH_ID))
     }
 
     fn dialog(&self) -> Option<Element<'_, Self::Message>> {
@@ -280,6 +332,7 @@ impl cosmic::Application for AppModel {
             }))
             .push(
                 widget::search_input(fl!("search-placeholder"), &self.query)
+                    .id(widget::Id::new(SEARCH_ID))
                     .on_input(Message::Search)
                     .on_clear(Message::Search(String::new())),
             )
@@ -534,7 +587,12 @@ impl cosmic::Application for AppModel {
             }
             Message::ToggleSettings => {
                 let show = !self.core.window.show_context;
+                self.about_open = false;
                 self.set_show_context(show);
+            }
+            Message::ShowAbout => {
+                self.about_open = true;
+                self.set_show_context(true);
             }
             Message::SetShowHidden(on) => {
                 match &self.config_handle {
@@ -959,9 +1017,38 @@ fn error_text(e: &CoreError) -> String {
     }
 }
 
+/// What Esc does: the same as the cancel button of the open dialog, else close the drawer.
+fn escape_message(dialog: Option<&Dialog>, drawer_open: bool) -> Option<Message> {
+    match dialog {
+        Some(Dialog::Form(d)) if d.overwrite.is_some() => Some(Message::ConfirmOverwrite(false)),
+        Some(_) => Some(Message::CloseDialog),
+        None if drawer_open => Some(Message::ToggleSettings),
+        None => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_cancels_the_innermost_layer() {
+        let esc = |d: Option<&Dialog>, drawer| format!("{:?}", escape_message(d, drawer));
+        let mut draft = Draft::new(Type::AppImage);
+        assert_eq!(
+            esc(Some(&Dialog::Form(Box::new(draft.clone()))), true),
+            "Some(CloseDialog)"
+        );
+        draft.overwrite = Some("/h/x.desktop".into());
+        assert_eq!(
+            esc(Some(&Dialog::Form(Box::new(draft))), false),
+            "Some(ConfirmOverwrite(false))"
+        );
+        let manage = Dialog::Manage(Manage::Everything("/h/a.AppImage".into()));
+        assert_eq!(esc(Some(&manage), false), "Some(CloseDialog)");
+        assert_eq!(esc(None, true), "Some(ToggleSettings)");
+        assert_eq!(esc(None, false), "None");
+    }
 
     #[test]
     fn error_texts_carry_the_useful_detail() {
