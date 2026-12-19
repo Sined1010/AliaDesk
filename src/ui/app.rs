@@ -25,7 +25,7 @@ use cosmic::widget::{
     toaster::{Toast, ToastId, Toasts},
 };
 use std::os::unix::fs::PermissionsExt;
-use std::{io, path::PathBuf, sync::Arc};
+use std::{collections::HashSet, io, path::PathBuf, sync::Arc};
 
 /// The one dialog slot.
 enum Dialog {
@@ -43,6 +43,8 @@ pub struct AppModel {
     visible: list::Visible,
     /// A desktop switch in flight. The next scan supplies the confirmed state.
     pending_toggle: Option<String>,
+    /// Apps switched off in the desktop tab; they stay listed until the tab changes.
+    kept: HashSet<String>,
     /// Search text, RAM only.
     query: String,
     /// `None` until the first scan finished.
@@ -149,6 +151,7 @@ impl cosmic::Application for AppModel {
             rows: Vec::new(),
             visible: list::Visible::default(),
             pending_toggle: None,
+            kept: HashSet::new(),
             query: String::new(),
             status: None,
             busy: true,
@@ -300,6 +303,9 @@ impl cosmic::Application for AppModel {
                 self.refresh_list();
             }
             Message::SetFilter(id) => {
+                if self.filters.data::<Filter>(id) != Some(&self.filter()) {
+                    self.kept.clear();
+                }
                 self.filters.activate(id);
                 self.refresh_list();
                 let key = self.filter().key().to_owned();
@@ -309,6 +315,9 @@ impl cosmic::Application for AppModel {
             }
             Message::UpdateConfig(config) => {
                 let f = Filter::from_key(&config.filter).unwrap_or_default();
+                if f != self.filter() {
+                    self.kept.clear();
+                }
                 let id = self
                     .filters
                     .iter()
@@ -336,7 +345,8 @@ impl cosmic::Application for AppModel {
                         a.app == b.app
                             && a.own == b.own
                             && (self.filter() != Filter::OnDesktop
-                                || a.on_desktop() == b.on_desktop())
+                                || a.on_desktop() == b.on_desktop()
+                                || self.kept.contains(&a.app.id))
                     });
                 self.pending_toggle = None;
                 self.rows = rows;
@@ -588,23 +598,13 @@ impl AppModel {
     }
 
     fn refresh_list(&mut self) {
-        let filter = self.filter();
-        let indices: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| {
-                filter::matches(
-                    &r.app,
-                    r.on_desktop(),
-                    r.own,
-                    &self.query,
-                    filter,
-                    self.config.show_hidden,
-                )
-                .then_some(i)
-            })
-            .collect();
+        let indices = visible_indices(
+            &self.rows,
+            &self.kept,
+            &self.query,
+            self.filter(),
+            self.config.show_hidden,
+        );
         self.visible = list::Visible::new(&indices);
     }
 
@@ -746,10 +746,30 @@ impl AppModel {
             }),
             _ => return Task::none(),
         };
+        if !on && self.filter() == Filter::OnDesktop {
+            self.kept.insert(id.clone());
+        }
         self.pending_toggle = Some(id);
         self.busy = true;
         task
     }
+}
+
+/// Row indices the list shows; `kept` rows count as on the desktop.
+fn visible_indices(
+    rows: &[Row],
+    kept: &HashSet<String>,
+    query: &str,
+    filter: Filter,
+    show_hidden: bool,
+) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let on_desktop = r.on_desktop() || kept.contains(&r.app.id);
+            filter::matches(&r.app, on_desktop, r.own, query, filter, show_hidden).then_some(i)
+        })
+        .collect()
 }
 
 /// Runs blocking file work off the UI thread with fresh XDG dirs.
@@ -964,5 +984,46 @@ mod tests {
         );
         let t = error_text(&CoreError::Invalid("no entry requested".into()));
         assert!(t.contains("no entry requested"), "{t}");
+    }
+
+    #[test]
+    fn switched_off_apps_stay_in_the_desktop_tab() {
+        let row = |id: &str, on: bool| Row {
+            app: crate::core::entry::AppEntry {
+                id: id.into(),
+                name: id.into(),
+                comment: None,
+                icon: None,
+                format: crate::core::entry::Format::System,
+                hidden: false,
+                path: format!("/usr/share/applications/{id}").into(),
+            },
+            icon: String::new(),
+            handle: Default::default(),
+            own: false,
+            menu: None,
+            desktop: on.then(|| Managed {
+                path: format!("/h/Desktop/{id}").into(),
+                location: integration::Location::Desktop,
+                name: id.into(),
+                icon: None,
+                source: Some(id.into()),
+                appimage: false,
+                exec_target: None,
+            }),
+        };
+        let rows = [row("a", true), row("b", false), row("c", false)];
+        let kept: HashSet<String> = ["b".to_owned()].into();
+        let shown = |q: &str| visible_indices(&rows, &kept, q, Filter::OnDesktop, false);
+        assert_eq!(
+            shown(""),
+            [0, 1],
+            "switched-off b stays, untouched c does not"
+        );
+        assert_eq!(shown("a"), [0], "search still filters kept rows");
+        assert_eq!(
+            visible_indices(&rows, &HashSet::new(), "", Filter::OnDesktop, false),
+            [0]
+        );
     }
 }
