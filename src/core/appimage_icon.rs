@@ -2,18 +2,24 @@
 //! Read a Type 2 AppImage through its already checked descriptor. Archive paths
 //! are only looked up inside SquashFS and never used as host file names.
 use super::{
-    fsops::{Overwrite, ensure_dir, write_atomic},
+    fsops::{Overwrite, ensure_dir, reject_symlink, write_atomic},
+    integration,
     paths::XdgDirs,
+    sanitize::ensure_inside,
 };
 use squashfs_reader::FileSystem;
 use std::{
-    fs::File,
-    hash::{DefaultHasher, Hash, Hasher},
+    collections::HashMap,
+    fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
-    os::unix::fs::FileExt,
+    os::unix::fs::{FileExt, MetadataExt},
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+    time::SystemTime,
 };
 
 const LIMIT: u64 = 2 * 1024 * 1024;
+const DIR: &str = "aliadesk-icons";
 
 struct Payload<'a> {
     file: &'a File,
@@ -130,18 +136,36 @@ pub(super) fn is_png(data: &[u8]) -> bool {
     reader.next_frame(&mut vec![0; size]).is_ok() && reader.finish().is_ok()
 }
 
-pub(crate) fn preview(path: &std::path::Path) -> Option<Vec<u8>> {
-    let (file, _) = super::fsops::open_checked(path).ok()?;
-    std::panic::catch_unwind(|| extract(&file)).ok()?
+type Stamp = (u64, u64, SystemTime);
+type Seen = HashMap<PathBuf, (Stamp, Option<Vec<u8>>)>;
+
+/// Icon of an AppImage for the list, which reloads after every click. Results, misses
+/// included, are kept per path until the file's inode, size or mtime changes.
+pub fn preview(path: &Path) -> Option<Vec<u8>> {
+    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Default::default);
+    let (file, meta) = super::fsops::open_checked(path).ok()?;
+    let stamp = (meta.ino(), meta.len(), meta.modified().ok()?);
+    if let Some((s, bytes)) = SEEN.lock().ok()?.get(path)
+        && *s == stamp
+    {
+        return bytes.clone();
+    }
+    let bytes = std::panic::catch_unwind(|| extract(&file)).ok().flatten();
+    SEEN.lock()
+        .ok()?
+        .insert(path.to_owned(), (stamp, bytes.clone()));
+    bytes
 }
 
 pub(super) fn save(file: &File, dirs: &XdgDirs) -> Option<String> {
     // A bad archive must not abort the import.
     let bytes = std::panic::catch_unwind(|| extract(file)).ok()??;
-    let dir = ensure_dir(&dirs.data_home.join("aliadesk-icons"), &dirs.home).ok()?;
-    let mut hash = DefaultHasher::new();
-    bytes.hash(&mut hash);
-    let path = dir.join(format!("{:016x}.png", hash.finish()));
+    let dir = ensure_dir(&dirs.data_home.join(DIR), &dirs.home).ok()?;
+    // FNV-1a: unlike `DefaultHasher` it stays the same across Rust releases
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let path = dir.join(format!("{hash:016x}.png"));
     if write_atomic(&path, &bytes, 0o644, Overwrite::Never).is_err() {
         let (existing, meta) = super::fsops::open_checked(&path).ok()?;
         if meta.len() != bytes.len() as u64 {
@@ -154,4 +178,24 @@ pub(super) fn save(file: &File, dirs: &XdgDirs) -> Option<String> {
         }
     }
     path.to_str().map(str::to_owned)
+}
+
+/// Deletes a saved icon once no entry of ours uses it. Best effort. The value comes from a
+/// file on disk, so only a plain file directly inside our icon folder is ever touched.
+pub(super) fn forget(dirs: &XdgDirs, icon: &str) {
+    let dir = dirs.data_home.join(DIR);
+    let Ok(p) = ensure_inside(&dir, Path::new(icon)) else {
+        return;
+    };
+    if p.parent() != fs::canonicalize(&dir).ok().as_deref() || reject_symlink(&p).is_err() {
+        return;
+    }
+    let used = integration::list_managed(dirs).iter().any(|m| {
+        m.icon
+            .as_deref()
+            .is_some_and(|i| fs::canonicalize(i).is_ok_and(|c| c == p))
+    });
+    if !used {
+        let _ = fs::remove_file(&p);
+    }
 }

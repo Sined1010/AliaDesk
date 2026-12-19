@@ -507,11 +507,11 @@ impl cosmic::Application for AppModel {
             Message::ConfirmRemove if !self.busy => match self.dialog.take() {
                 Some(Dialog::Manage(Manage::Remove(row))) => {
                     self.busy = true;
-                    return op(move |_| {
+                    return op(move |d| {
                         row.menu
                             .iter()
                             .chain(&row.desktop)
-                            .try_for_each(integration::remove)
+                            .try_for_each(|m| integration::remove(d, m))
                     });
                 }
                 Some(Dialog::Manage(Manage::Everything(t))) => {
@@ -740,10 +740,10 @@ impl AppModel {
                 self.open_manage(&id);
                 return Task::none();
             }
-            (true, false, _, Some(desk)) => op(move |_| integration::remove(&desk)),
-            (true, true, Some(menu), None) => op(move |d| {
-                integration::create(d, &integration::load(&menu)?, true, false).map(drop)
-            }),
+            (true, false, _, Some(desk)) => op(move |d| integration::remove(d, &desk)),
+            (true, true, Some(menu), None) => {
+                op(move |d| integration::copy_to_desktop(d, &menu).map(drop))
+            }
             _ => return Task::none(),
         };
         if !on && self.filter() == Filter::OnDesktop {

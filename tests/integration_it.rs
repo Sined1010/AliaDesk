@@ -196,7 +196,10 @@ fn update_refuses_foreign() {
     let r = update(&m, &entry(Kind::Executable("/bin/x".into())));
     assert!(matches!(r, Err(CoreError::NotManaged(_))));
     assert_eq!(fs::read_to_string(&t).unwrap(), "[Desktop Entry]\nName=F\n");
-    assert!(matches!(remove(&m), Err(CoreError::NotManaged(_))));
+    assert!(matches!(
+        remove(&fx.dirs(), &m),
+        Err(CoreError::NotManaged(_))
+    ));
 }
 
 #[test]
@@ -215,7 +218,7 @@ fn update_and_remove_own() {
     update(&m, &e).unwrap();
     assert_eq!(mode(&v[0]), 0o644);
     assert_eq!(load(&m).unwrap().name, "Y");
-    remove(&m).unwrap();
+    remove(&fx.dirs(), &m).unwrap();
     assert!(!v[0].exists());
 }
 
@@ -264,6 +267,36 @@ fn create_reserves_the_name_in_both_folders() {
     let b = create(&fx.dirs(), &e, false, true).unwrap();
     assert_eq!(a[0].file_name().unwrap(), "aliadesk-x.desktop");
     assert_eq!(b[0].file_name().unwrap(), "aliadesk-x-2.desktop");
+}
+
+/// The desktop copy of an own menu entry shares its file name, so the list pairs the two
+/// by name even when another entry has the same name and program.
+#[test]
+fn desktop_copy_keeps_the_menu_file_name() {
+    let fx = Fx::new();
+    let e = entry(Kind::Executable("/home/x/bin/run".into()));
+    create(&fx.dirs(), &e, false, true).unwrap();
+    let second = create(&fx.dirs(), &e, false, true).unwrap().remove(0);
+    let menu = list_managed(&fx.dirs())
+        .into_iter()
+        .find(|m| m.path == second)
+        .unwrap();
+    let copy = copy_to_desktop(&fx.dirs(), &menu).unwrap();
+    assert_eq!(copy, fx.p("home/Desktop/aliadesk-x-2.desktop"));
+    assert_eq!(mode(&copy), 0o755);
+    let listed = list_managed(&fx.dirs());
+    assert_eq!(
+        load(listed.iter().find(|m| m.path == copy).unwrap()).unwrap(),
+        e
+    );
+    // a foreign file of that name is never replaced
+    fs::remove_file(&copy).unwrap();
+    fs::write(&copy, "foreign").unwrap();
+    assert!(matches!(
+        copy_to_desktop(&fx.dirs(), &menu),
+        Err(CoreError::Exists(_))
+    ));
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "foreign");
 }
 
 #[test]

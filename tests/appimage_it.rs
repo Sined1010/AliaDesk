@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use aliadesk::core::appimage::*;
+use aliadesk::core::appimage_icon::preview;
 use aliadesk::core::error::CoreError;
 use aliadesk::core::fsops::Overwrite;
 use aliadesk::core::integration::{Location, list_managed};
@@ -354,6 +355,27 @@ fn import_entry_failure_restores_moved_file() {
     assert!(!f.ai_dir().join("App.AppImage").exists());
 }
 
+/// A confirmed replace is not undone when the entries fail: older launchers point at the
+/// replaced path, so the new file stays there and the error says so.
+#[test]
+fn entry_failure_after_confirmed_replace_keeps_the_new_file() {
+    for pl in [Placement::Move, Placement::Copy] {
+        let f = Fx::new();
+        let src = f.image("dl/App.AppImage");
+        fs::create_dir_all(f.ai_dir()).unwrap();
+        let target = f.ai_dir().join("App.AppImage");
+        fs::write(&target, fake(1)).unwrap();
+        fs::remove_dir_all(f.p("home/.local/share/applications")).unwrap();
+        fs::write(f.p("home/.local/share/applications"), "x").unwrap();
+        let mut o = opts(pl);
+        o.desktop = false;
+        o.overwrite_appimage = Overwrite::Confirmed;
+        let e = import(&f.dirs(), &f.ai_dir(), &src, &o).unwrap_err();
+        assert!(e.to_string().contains("kept at"), "{pl:?}: {e}");
+        assert_eq!(fs::read(&target).unwrap(), fake(2), "{pl:?}");
+    }
+}
+
 /// "Integrieren" + Move/Copy + "Überschreiben": the file is its own target and must survive.
 #[test]
 fn confirmed_move_or_copy_onto_itself_keeps_the_file() {
@@ -475,11 +497,56 @@ fn embedded_icon_is_shared_and_manual_icon_wins() {
     let saved = icon(&imported.entries[0]);
     assert_eq!(saved, icon(&imported.entries[1]));
     assert_eq!(fs::read(&saved).unwrap(), &image[160..228]);
+    // the name must not change with the Rust version: launchers store the full path
+    assert!(
+        saved.ends_with("aliadesk-icons/888b3ac6abdf639a.png"),
+        "{saved}"
+    );
     let manual = fx.p("dl/chosen.png");
     fs::copy(&saved, &manual).unwrap();
     options.icon = Some(manual.display().to_string());
     let second = import(&fx.dirs(), &fx.ai_dir(), &src, &options).unwrap();
     assert_eq!(icon(&second.entries[0]), manual.display().to_string());
+
+    // the saved icon goes with the last launcher that uses it; a manual icon is never touched
+    remove(&fx.dirs(), &fx.ai_dir(), &src, RemoveScope::MenuOnly).unwrap();
+    assert!(Path::new(&saved).exists(), "desktop entry still uses it");
+    let third = import(&fx.dirs(), &fx.ai_dir(), &src, &opts(Placement::InPlace)).unwrap();
+    assert_eq!(icon(&third.entries[0]), saved, "same bytes, same file");
+    remove(&fx.dirs(), &fx.ai_dir(), &src, RemoveScope::Everything).unwrap();
+    assert!(!Path::new(&saved).exists());
+    assert!(manual.exists());
+}
+
+/// The list asks for previews after every click; a changed file must not keep its old one.
+#[test]
+fn preview_follows_a_replaced_file() {
+    let fx = Fx::new();
+    let src = fx.image("dl/Old.AppImage");
+    let image = with_icon();
+    fs::write(&src, &image).unwrap();
+    assert_eq!(preview(&src).as_deref(), Some(&image[160..228]));
+    assert_eq!(preview(&src).as_deref(), Some(&image[160..228]));
+    fs::write(&src, fake(2)).unwrap();
+    assert_eq!(preview(&src), None);
+    // unchanged file (same inode, size and mtime): the cached result is used, not re-read
+    fs::write(&src, &image).unwrap();
+    assert!(preview(&src).is_some());
+    let when = fs::metadata(&src).unwrap().modified().unwrap();
+    let mut broken = image.clone();
+    broken[205] ^= 1;
+    fs::write(&src, &broken).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&src)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    assert_eq!(
+        preview(&src).as_deref(),
+        Some(&image[160..228]),
+        "cache hit"
+    );
 }
 
 #[test]

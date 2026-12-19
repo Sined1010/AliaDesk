@@ -115,6 +115,8 @@ pub fn import(
         }
     };
     let mut entry = entry(&target);
+    // older launchers may point at a file a confirmed import replaces
+    let replaced = o.placement != Placement::InPlace && fs::symlink_metadata(&target).is_ok();
     match o.placement {
         Placement::InPlace => {}
         Placement::Move => move_into(src, &target, o.overwrite_appimage)?,
@@ -138,9 +140,12 @@ pub fn import(
             entries,
         }),
         Err(e) => {
-            rollback(o.placement, src, &target);
-            if o.placement == Placement::Move && fs::symlink_metadata(&target).is_ok() {
-                // could not move it back: say where the AppImage is
+            // a replaced file is gone already: undoing would also take the new one away
+            if !replaced {
+                rollback(o.placement, src, &target);
+            }
+            if o.placement != Placement::InPlace && fs::symlink_metadata(&target).is_ok() {
+                // replaced, or could not move it back: say where the AppImage is
                 return Err(CoreError::Invalid(format!(
                     "{e}; the AppImage was kept at {}",
                     target.display()
@@ -251,7 +256,7 @@ pub fn remove(
         .iter()
         .filter(|m| scope == RemoveScope::Everything || m.location == Location::Menu)
     {
-        integration::remove(m)?;
+        integration::remove(dirs, m)?;
         r.entries.push(m.path.clone());
     }
     if scope == RemoveScope::Everything {

@@ -2,7 +2,7 @@
 //! Composes the core pieces into the operations the UI calls. Only files carrying
 //! our marker are ever listed, rewritten or removed.
 use super::{
-    entry::{APPIMAGE_KEY, AppEntry, Kind, NewEntry, SOURCE_KEY},
+    entry::{APPIMAGE_KEY, AppEntry, Kind, MANAGED_KEY, NewEntry, SOURCE_KEY},
     error::{CoreError, Result},
     escape::split_exec_unescaped,
     fsops::{Overwrite, is_managed, reject_symlink, remove_managed, write_atomic},
@@ -107,8 +107,12 @@ fn exec_target(argv: &[String]) -> Option<PathBuf> {
     }
 }
 
+/// `NotManaged` without our marker: one parse serves both the check and the fields.
 fn managed_from(path: PathBuf, location: Location) -> Result<Managed> {
     let de = parse(&path)?;
+    if de.desktop_entry(MANAGED_KEY) != Some("true") {
+        return Err(CoreError::NotManaged(path));
+    }
     Ok(Managed {
         location,
         name: val(&de, "Name").unwrap_or_default(),
@@ -136,7 +140,6 @@ pub fn list_managed(dirs: &XdgDirs) -> Vec<Managed> {
             let is_file = fs::symlink_metadata(&p).is_ok_and(|m| m.is_file());
             if is_file
                 && p.extension().is_some_and(|x| x == "desktop")
-                && is_managed(&p)
                 && let Ok(m) = managed_from(p, loc)
             {
                 out.push(m);
@@ -240,6 +243,27 @@ pub fn create(dirs: &XdgDirs, e: &NewEntry, desktop: bool, menu: bool) -> Result
     Err(CoreError::Invalid("too many entries with this name".into()))
 }
 
+/// Desktop copy of an own menu entry under the menu file's name, so the list pairs the two
+/// by name. A foreign file of that name gives `Exists`; a `-N` name would pair by guesswork.
+pub fn copy_to_desktop(dirs: &XdgDirs, menu: &Managed) -> Result<PathBuf> {
+    let DesktopStatus::Ready(d) = desktop_status(dirs) else {
+        return Err(CoreError::DesktopUnavailable);
+    };
+    let name = menu
+        .path
+        .file_name()
+        .ok_or_else(|| CoreError::Invalid("file name".into()))?;
+    let target = d.join(name);
+    let text = render(&load(menu)?)?;
+    write_atomic(
+        &target,
+        text.as_bytes(),
+        Location::Desktop.mode(),
+        Overwrite::Never,
+    )?;
+    Ok(target)
+}
+
 pub fn update(m: &Managed, e: &NewEntry) -> Result<()> {
     reject_symlink(&m.path)?;
     if !is_managed(&m.path) {
@@ -254,8 +278,13 @@ pub fn update(m: &Managed, e: &NewEntry) -> Result<()> {
     )
 }
 
-pub fn remove(m: &Managed) -> Result<()> {
-    remove_managed(&m.path)
+/// Also drops an icon saved from an AppImage once no other entry uses it.
+pub fn remove(dirs: &XdgDirs, m: &Managed) -> Result<()> {
+    remove_managed(&m.path)?;
+    if let Some(icon) = &m.icon {
+        super::appimage_icon::forget(dirs, icon);
+    }
+    Ok(())
 }
 
 pub fn load(m: &Managed) -> Result<NewEntry> {
