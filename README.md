@@ -1,40 +1,92 @@
-# AliaDesk
+<p align="center">
+  <img src="resources/icons/hicolor/scalable/apps/io.github.sined1010.AliaDesk.svg" width="96" alt="">
+</p>
 
-Offline shortcut manager for the COSMIC desktop (Pop!_OS 24.04). Lists installed apps, puts a shortcut on your desktop or into the app menu, and creates launchers for AppImages. It never executes anything and contains no network code.
+<h1 align="center">AliaDesk</h1>
 
-**Kurzfassung auf Deutsch:** AliaDesk ist eine Offline-App für den COSMIC-Desktop (Pop!_OS).
-Sie zeigt die installierten Programme und legt auf Wunsch eine Verknüpfung auf den Desktop
-oder ins App-Menü. Auch für AppImage-Dateien lassen sich Starter anlegen.
-Die App startet nie ein Programm und enthält keinen Netzwerkcode (per `cargo deny` geprüft).
-Details zum Datenschutz stehen in [PRIVACY.md](PRIVACY.md). Die Oberfläche gibt es auf Deutsch und Englisch.
+<p align="center">
+  A shortcut manager for the COSMIC desktop on Pop!_OS, written in Rust. It works offline and has no HTTP, TLS or DNS code.
+</p>
 
-## Install (Pop!_OS COSMIC)
+<p align="center">
+  <a href="https://github.com/Sined1010/AliaDesk/actions/workflows/ci.yml"><img src="https://github.com/Sined1010/AliaDesk/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
 
-Download the `.deb` and `SHA256SUMS` from the GitHub release, then:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img src="docs/screenshot-light.png" alt="AliaDesk showing the app list with filter bar, search field and On desktop switches">
+</picture>
+
+AliaDesk lists the apps installed on your system and puts a shortcut for any of them on your desktop or into the app menu with one switch. It also creates launchers for AppImages, programs, scripts, files, folders and web links.
+
+## What it does
+
+- Lists system, Flatpak, Snap and AppImage apps and your own entries, with search and a filter for each source.
+- Adds or removes a desktop shortcut for an installed app with one switch.
+- Imports an AppImage: leaves it where it is, or moves or copies it into your AppImage folder, then adds a menu entry and a desktop shortcut. It uses the icon embedded in Type 2 AppImages.
+- Finds AppImages in your AppImage folder that have no launcher yet.
+- Creates launchers for a program or script (optionally in a terminal), a file or folder, or a web link.
+- Edits and removes only the entries it created. Removing an AppImage asks whether to delete the menu entry only or the file as well.
+- Follows the COSMIC theme and the system language. The interface is in English and German.
+
+## Privacy
+
+AliaDesk only reads and writes local files.
+
+- The dependency tree contains no HTTP, TLS or DNS crates. `deny.toml` bans reqwest, hyper, rustls, openssl, hickory and others, and CI fails if one of them appears.
+- There is no telemetry, no update check and no usage log.
+- AliaDesk never starts a program. It writes launchers; COSMIC starts them when you click.
+- The only connections are local Unix sockets: the D-Bus session bus (file chooser portal, COSMIC settings, single-instance start) and the accessibility bus.
+- It writes only where you ask it to: your desktop folder, `~/.local/share/applications`, your AppImage folder and a folder for AppImage icons. Three settings are stored in `~/.config/cosmic/io.github.sined1010.AliaDesk/`.
+
+You can check the first and fourth points yourself:
+
+```sh
+cargo tree -i reqwest                  # error: package not in the graph
+cargo deny check bans                  # bans ok
+strace -f -e trace=connect aliadesk    # only AF_UNIX, no AF_INET or AF_INET6
+```
+
+[PRIVACY.md](PRIVACY.md) lists every file AliaDesk creates and when it deletes one.
+
+## Built with Rust
+
+AliaDesk uses [libcosmic](https://github.com/pop-os/libcosmic), the toolkit of the COSMIC desktop.
+
+- AliaDesk's own code forbids `unsafe` (`#![forbid(unsafe_code)]`). Dependencies such as libcosmic are not covered by this.
+- The Rust toolchain is pinned in `rust-toolchain.toml` (1.100.1, edition 2024). Every direct dependency has an exact version, and all builds use `--locked`.
+- CI runs `cargo fmt`, `cargo clippy -D warnings`, 165 tests and `cargo deny` (licenses, banned crates, sources, security advisories). GitHub Actions are pinned to commit hashes.
+- Files are written through a temporary file and a link or rename, so a shortcut is never half written. Existing files are only overwritten after you confirm.
+
+## Install
+
+Download the `.deb` and `SHA256SUMS` from the [latest release](https://github.com/Sined1010/AliaDesk/releases/latest), then:
 
 ```sh
 sha256sum -c SHA256SUMS
 sudo apt install ./aliadesk_*.deb
 ```
 
-Desktop shortcuts only show up if COSMIC displays the content of the desktop folder: in the desktop view options of COSMIC Files, under "Show on Desktop", switch on "Desktop folder content" (German: „Auf Desktop anzeigen“ → „Inhalt des Desktop-Ordners“).
+Desktop shortcuts only appear if COSMIC shows the content of the desktop folder. In COSMIC Files, open the desktop view options and switch on "Desktop folder content" under "Show on Desktop".
 
 ## Build from source
 
 ```sh
 sudo apt install libxkbcommon-dev libexpat1-dev libfontconfig-dev libfreetype-dev pkg-config cmake just
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # the pinned toolchain is picked up from rust-toolchain.toml
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # rust-toolchain.toml selects the version
 just build-release
-sudo just install     # to /usr; user install: `just prefix=$HOME/.local install`
+sudo just install     # installs to /usr; for your user only: just prefix=$HOME/.local install
 ```
 
-`just install` and `just uninstall` only copy or remove files and never rebuild, so run `just build-release` as your normal user first (otherwise sudo would build as root).
+`just install` only copies files, so build as your normal user first. Other targets: `just run`, `just check` (fmt, clippy, tests), `just audit` (cargo-deny), `just deb`.
 
-Other targets: `just run`, `just check` (fmt, clippy, tests), `just audit` (cargo-deny), `just deb`.
+## Kurz auf Deutsch
 
-## Privacy and security
+AliaDesk zeigt die installierten Programme und legt mit einem Schalter eine Verknüpfung auf den Desktop oder ins App-Menü. Für AppImages, Programme, Dateien, Ordner und Web-Links legt es Starter an. Die App ist in Rust geschrieben, arbeitet offline, enthält keinen HTTP-, TLS- oder DNS-Code und startet selbst nie ein Programm. Die Oberfläche gibt es auf Deutsch und Englisch.
 
-See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
+## Security and contributing
+
+Report security problems privately, see [SECURITY.md](SECURITY.md). For bugs and ideas, open an issue.
 
 ## License
 
