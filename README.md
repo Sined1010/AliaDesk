@@ -29,6 +29,14 @@ AliaDesk lists the apps installed on your system and puts a shortcut for any of 
 - Edits and removes only the entries it created. Removing an AppImage asks whether to delete the menu entry only or the file as well.
 - Follows the COSMIC theme and the system language. The interface is in English and German.
 
+## Follows your theme
+
+AliaDesk has no colors of its own. It uses the COSMIC theme from your settings: light or dark mode and your accent color.
+
+<p align="center">
+  <img src="docs/themes.webp" width="900" alt="AliaDesk in four COSMIC themes, one after another: dark, light, dark with green accent, light with green accent">
+</p>
+
 ## Privacy
 
 AliaDesk only reads and writes local files.
