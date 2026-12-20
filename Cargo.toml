@@ -26,6 +26,12 @@ rev = "009fb9d4138f25615122c4ccc42d025472da9cdd"
 default-features = false
 features = ["winit", "wgpu", "wayland", "tokio", "a11y", "dbus-config", "multi-window", "single-instance", "xdg-portal", "about"]
 
+# Copy of squashfs_reader 0.1.1 with one added line (src/metadata.rs, "AliaDesk patch"):
+# it panicked on symlinks, so icons of real AppImages were never found.
+# Drop this once a fixed release is out.
+[patch.crates-io]
+squashfs_reader = { path = "vendor/squashfs_reader" }
+
 [dev-dependencies]
 tempfile = "=3.27.0"
 

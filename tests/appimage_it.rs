@@ -478,6 +478,48 @@ fn with_icon() -> Vec<u8> {
     image
 }
 
+// Like `with_icon`, but `.DirIcon` is a symlink to `icon.png`, as in real AppImages.
+fn with_symlinked_icon() -> Vec<u8> {
+    let mut image = with_icon();
+    image.truncate(64 + 96 + 68); // header, superblock, PNG
+    image[64 + 4] = 3; // inodes
+    image[64 + 40..64 + 48].copy_from_slice(&312u64.to_le_bytes());
+    image[64 + 72..64 + 80].copy_from_slice(&266u64.to_le_bytes()); // directory
+    let mut inodes = [0u8; 100];
+    inodes[0] = 1; // root, offset 0
+    inodes[24] = 47;
+    inodes[32] = 2; // icon.png, offset 32
+    inodes[48] = 96;
+    inodes[52..56].fill(255);
+    inodes[60] = 68;
+    inodes[64..68].copy_from_slice(&[68, 0, 0, 1]);
+    inodes[68] = 3; // .DirIcon symlink, offset 68
+    inodes[88] = 8;
+    inodes[92..].copy_from_slice(b"icon.png");
+    image.extend([100, 128]);
+    image.extend(inodes);
+    image.extend([44, 128]);
+    image.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    image.extend([68, 0, 0, 0, 3, 0, 7, 0]);
+    image.extend(b".DirIcon");
+    image.extend([32, 0, 0, 0, 2, 0, 7, 0]);
+    image.extend(b"icon.png");
+    image
+}
+
+/// squashfs_reader 0.1.1 panicked on any symlink in a directory (vendored fix).
+#[test]
+fn symlinked_dir_icon_is_found() {
+    let fx = Fx::new();
+    let src = fx.image("dl/Linked.AppImage");
+    let image = with_symlinked_icon();
+    fs::write(&src, &image).unwrap();
+    assert_eq!(preview(&src).as_deref(), Some(&image[160..228]));
+    let imported = import(&fx.dirs(), &fx.ai_dir(), &src, &opts(Placement::InPlace)).unwrap();
+    let entry = fs::read_to_string(&imported.entries[0]).unwrap();
+    assert!(entry.contains("aliadesk-icons/"), "{entry}");
+}
+
 #[test]
 fn embedded_icon_is_shared_and_manual_icon_wins() {
     let fx = Fx::new();

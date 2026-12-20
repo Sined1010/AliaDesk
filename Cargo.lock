@@ -4833,8 +4833,6 @@ dependencies = [
 [[package]]
 name = "squashfs_reader"
 version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d9cb6a3ff9b5f660d5acb42d0826ebe4d932e6a093c35c6719e9098cabe0483"
 dependencies = [
  "bitflags 2.13.2",
  "flate2",
