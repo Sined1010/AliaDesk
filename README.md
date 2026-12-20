@@ -12,6 +12,10 @@
   <a href="https://github.com/Sined1010/AliaDesk/actions/workflows/ci.yml"><img src="https://github.com/Sined1010/AliaDesk/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/Sined1010/AliaDesk/releases/latest"><img src="docs/download.svg" width="280" alt="Download for Pop!_OS"></a>
+</p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
   <img src="docs/screenshot-light.png" alt="AliaDesk showing the app list with filter bar, search field and On desktop switches">
@@ -63,7 +67,7 @@ AliaDesk uses [libcosmic](https://github.com/pop-os/libcosmic), the toolkit of t
 
 - AliaDesk's own code forbids `unsafe` (`#![forbid(unsafe_code)]`). Dependencies such as libcosmic are not covered by this.
 - The Rust toolchain is pinned in `rust-toolchain.toml` (1.100.1, edition 2024). Every direct dependency has an exact version, and all builds use `--locked`.
-- `squashfs_reader` is a local copy in `vendor/` with one added line: version 0.1.1 panicked on symlinks, so icons of real AppImages were never found. See `Cargo.toml`.
+- `squashfs_reader` is a local copy in `vendor/` with one added line: version 0.1.1 panicked on symlinks, so icons of real AppImages were never found. Reported upstream as [Macdu/squashfs_reader#1](https://github.com/Macdu/squashfs_reader/issues/1).
 - CI runs `cargo fmt`, `cargo clippy -D warnings`, 166 tests and `cargo deny` (licenses, banned crates, sources, security advisories). GitHub Actions are pinned to commit hashes.
 - Files are written through a temporary file and a link or rename, so a shortcut is never half written. Existing files are only overwritten after you confirm.
 
@@ -75,6 +79,8 @@ Download the `.deb` and `SHA256SUMS` from the [latest release](https://github.co
 sha256sum -c SHA256SUMS
 sudo apt install ./aliadesk_*.deb
 ```
+
+The package is for 64-bit PCs with an Intel or AMD processor (`amd64`); there is no ARM build yet. The graphics card does not matter. AliaDesk draws through wgpu, which supports NVIDIA, AMD and Intel graphics, and falls back to drawing on the CPU when the graphics card cannot be used. It has only been tested with AMD graphics so far.
 
 Desktop shortcuts only appear if COSMIC shows the content of the desktop folder. In COSMIC Files, open the desktop view options and switch on "Desktop folder content" under "Show on Desktop".
 
@@ -91,7 +97,7 @@ sudo just install     # installs to /usr; for your user only: just prefix=$HOME/
 
 ## Kurz auf Deutsch
 
-AliaDesk zeigt die installierten Programme und legt mit einem Schalter eine Verknüpfung auf den Desktop oder ins App-Menü. Für AppImages, Programme, Dateien, Ordner und Web-Links legt es Starter an. Die App ist in Rust geschrieben, arbeitet offline, enthält keinen HTTP-, TLS- oder DNS-Code und startet selbst nie ein Programm. Die Oberfläche gibt es auf Deutsch und Englisch.
+AliaDesk zeigt die installierten Programme und legt mit einem Schalter eine Verknüpfung auf den Desktop oder ins App-Menü. Für AppImages, Programme, Dateien, Ordner und Web-Links legt es Starter an. Die App ist in Rust geschrieben, arbeitet offline, enthält keinen HTTP-, TLS- oder DNS-Code und startet selbst nie ein Programm. Die Oberfläche gibt es auf Deutsch und Englisch. Das Paket läuft auf 64-Bit-PCs mit Intel- oder AMD-Prozessor, egal welche Grafikkarte eingebaut ist (getestet bisher nur mit AMD-Grafik).
 
 ## Security and contributing
 
