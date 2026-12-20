@@ -11,9 +11,9 @@
   <summary xml:lang="de">Offline-Verknüpfungsverwaltung für den COSMIC-Desktop</summary>
   <description>
     <p>AliaDesk lists the apps installed on your system and lets you put a shortcut on your desktop or into the app menu. It can also create launchers for AppImage files.</p>
-    <p>It works completely offline: no network code, no telemetry, nothing is ever executed.</p>
+    <p>It works completely offline: no HTTP, TLS or DNS code, no telemetry, nothing is ever executed.</p>
     <p xml:lang="de">AliaDesk listet die installierten Apps auf und legt auf Wunsch eine Verknüpfung auf den Desktop oder ins App-Menü. Auch für AppImage-Dateien lassen sich Starter anlegen.</p>
-    <p xml:lang="de">Die App arbeitet vollständig offline: kein Netzwerkcode, keine Telemetrie, nichts wird jemals ausgeführt.</p>
+    <p xml:lang="de">Die App arbeitet vollständig offline: kein Code für HTTP, TLS oder DNS, keine Telemetrie, nichts wird jemals ausgeführt.</p>
   </description>
   <url type="homepage">https://github.com/Sined1010/AliaDesk</url>
   <url type="bugtracker">https://github.com/Sined1010/AliaDesk/issues</url>
@@ -36,6 +36,6 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.1.0" date="2026-12-13"/>
+    <release version="0.1.0" date="2026-12-20"/>
   </releases>
 </component>
