@@ -388,3 +388,50 @@ fn load_roundtrips_special_chars() {
         assert_eq!(load(&m).unwrap(), e, "{k:?} after update");
     }
 }
+
+fn managed_of(f: &Fx, kind: Kind) -> Managed {
+    let p = create(&f.dirs(), &entry(kind), true, false).unwrap();
+    let all = list_managed(&f.dirs());
+    all.into_iter().find(|m| m.path == p[0]).unwrap()
+}
+
+#[test]
+fn missing_file_folder_and_program_are_reported() {
+    let f = Fx::new();
+    let file = f.p("home/a.txt");
+    fs::write(&file, "x").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    let dir = f.p("home/docs");
+    fs::create_dir(&dir).unwrap();
+    let all = [
+        managed_of(&f, Kind::Open(file.clone())),
+        managed_of(&f, Kind::Open(dir.clone())),
+        managed_of(&f, Kind::Executable(file.clone())),
+    ];
+    assert!(all.iter().all(|m| !target_missing(m)));
+    fs::remove_file(&file).unwrap();
+    fs::remove_dir(&dir).unwrap();
+    assert!(all.iter().all(target_missing));
+}
+
+#[test]
+fn web_links_are_never_missing() {
+    let f = Fx::new();
+    let m = managed_of(&f, Kind::Url("https://example.org/a".into()));
+    assert!(!target_missing(&m), "{:?}", m.exec_target);
+}
+
+/// Only "does not exist" counts, not "cannot look".
+#[test]
+fn unreadable_folder_is_not_missing() {
+    let f = Fx::new();
+    let dir = f.p("home/locked");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.txt"), "x").unwrap();
+    let m = managed_of(&f, Kind::Open(dir.join("a.txt")));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let root = fs::read_dir(&dir).is_ok();
+    let missing = target_missing(&m);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(root || !missing);
+}

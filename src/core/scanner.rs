@@ -54,6 +54,17 @@ pub fn scan(dirs: &XdgDirs, locales: &[String]) -> Vec<AppEntry> {
     out
 }
 
+/// IDs of every `.desktop` file in the app dirs, hidden and broken ones included.
+pub fn installed_ids(dirs: &XdgDirs) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    for dir in dirs.app_dirs() {
+        let mut files = Vec::new();
+        collect(&dir, &mut files);
+        ids.extend(files.iter().filter_map(|f| desktop_file_id(&dir, f)));
+    }
+    ids
+}
+
 /// Recursive `*.desktop` walk; symlinked files are followed, symlinked dirs are not entered.
 pub(super) fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };

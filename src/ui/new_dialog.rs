@@ -1102,6 +1102,7 @@ mod tests {
             own: true,
             menu: Some(managed("/h/m.desktop", Location::Menu)),
             update: None,
+            problem: Some(super::super::list::Problem::NotInstalled),
             desktop: None,
         };
         use super::super::manage_dialog::{Manage, view as manage};

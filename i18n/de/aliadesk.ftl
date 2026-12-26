@@ -124,6 +124,15 @@ notices-updates =
         [one] 1 neue Version gefunden
        *[other] { $count } neue Versionen gefunden
     }
+target-missing = Ziel nicht gefunden: { $path }
+app-not-installed = App nicht gefunden, vermutlich deinstalliert
+notices-problems =
+    { $count ->
+        [one] 1 Starter findet sein Ziel nicht
+       *[other] { $count } Starter finden ihr Ziel nicht
+    }
+remove-missing-target = Das Ziel wurde nicht gefunden. Liegt es auf einem Laufwerk, das gerade nicht verbunden ist?
+remove-not-installed = Die App wurde nicht gefunden. Liegt sie auf einem Laufwerk, das gerade nicht verbunden ist?
 notices-show = Anzeigen
 notices-show-all = Alle zeigen
 update-search = Beim Start nach neuen AppImage-Versionen suchen

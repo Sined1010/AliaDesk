@@ -23,7 +23,10 @@ use crate::core::updates::{self, Found};
 use crate::fl;
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::dialog::file_chooser::{self, FileFilter};
-use cosmic::iced::{Length, Subscription};
+use cosmic::iced::{
+    Event, Length, Subscription, event,
+    keyboard::{self, Key, Modifiers},
+};
 use cosmic::prelude::*;
 use cosmic::widget::{
     self,
@@ -360,8 +363,9 @@ impl cosmic::Application for AppModel {
                 self.pending_toggle.is_some(),
             )
         };
-        let updates = self.rows.iter().filter(|r| r.update.is_some()).count();
-        let notices = (updates > 0).then(|| {
+        let (updates, problems) = list::count_notices(&self.rows);
+        let notices = (updates + problems > 0).then(|| {
+            let line = |n: usize, text: String| (n > 0).then(|| widget::text::body(text));
             let button = if self.only_notices {
                 fl!("notices-show-all")
             } else {
@@ -370,7 +374,9 @@ impl cosmic::Application for AppModel {
             widget::container(
                 widget::row::with_capacity(2)
                     .push(
-                        widget::text::body(fl!("notices-updates", count = updates))
+                        widget::column::with_capacity(2)
+                            .push_maybe(line(updates, fl!("notices-updates", count = updates)))
+                            .push_maybe(line(problems, fl!("notices-problems", count = problems)))
                             .width(Length::Fill),
                     )
                     .push(
@@ -408,9 +414,17 @@ impl cosmic::Application for AppModel {
     }
 
     fn subscription(&self) -> Subscription<Self::Message> {
-        self.core()
-            .watch_config::<Config>(Self::APP_ID)
-            .map(|update| Message::UpdateConfig(update.config))
+        Subscription::batch([
+            self.core()
+                .watch_config::<Config>(Self::APP_ID)
+                .map(|update| Message::UpdateConfig(update.config)),
+            event::listen_with(|event, _, _| match event {
+                Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                    shortcut(&key, modifiers)
+                }
+                _ => None,
+            }),
+        ])
     }
 
     fn update(&mut self, message: Self::Message) -> Task<cosmic::Action<Self::Message>> {
@@ -477,6 +491,7 @@ impl cosmic::Application for AppModel {
                         a.app == b.app
                             && a.own == b.own
                             && a.update == b.update
+                            && a.problem == b.problem
                             && (self.filter() != Filter::OnDesktop
                                 || a.on_desktop() == b.on_desktop()
                                 || self.kept.contains(&a.app.id))
@@ -513,9 +528,12 @@ impl cosmic::Application for AppModel {
             },
             Message::Done(result) => return self.done(result),
             Message::CloseToast(id) => self.toasts.remove(id),
-            Message::OpenNew if !self.busy => return self.open_form(Draft::new(Type::AppImage)),
+            // Ctrl+N also arrives while a dialog is open
+            Message::OpenNew if !self.busy && self.dialog.is_none() => {
+                return self.open_form(Draft::new(Type::AppImage));
+            }
             Message::Edit(id) if !self.busy => {
-                let Some(row) = self.row(&id).filter(|r| r.own) else {
+                let Some(row) = self.row(&id).filter(Row::can_edit) else {
                     return Task::none();
                 };
                 let ms: Vec<Managed> = row.menu.into_iter().chain(row.desktop).collect();
@@ -1050,7 +1068,7 @@ impl AppModel {
             .menu
             .as_ref()
             .or(row.desktop.as_ref())
-            .filter(|m| m.appimage)
+            .filter(|m| m.appimage && m.source.is_none())
             .and_then(|m| m.exec_target.clone());
         self.dialog = Some(Dialog::Manage(match target {
             Some(t) => Manage::AppImage(Box::new(row), t),
@@ -1146,7 +1164,13 @@ fn load() -> Task<cosmic::Action<Message>> {
         |dirs| {
             let locales = freedesktop_desktop_entry::get_languages_from_env();
             let managed = integration::list_managed(dirs);
-            let rows = list::build(scanner::scan(dirs, &locales), &managed, icon_or_fallback);
+            let rows = list::build(
+                scanner::scan(dirs, &locales),
+                &managed,
+                &scanner::installed_ids(dirs),
+                integration::target_missing,
+                icon_or_fallback,
+            );
             // Older shortcuts keep their original files. Preview their icon in memory only.
             for row in &rows {
                 if row.own
@@ -1155,7 +1179,7 @@ fn load() -> Task<cosmic::Action<Message>> {
                         .menu
                         .as_ref()
                         .or(row.desktop.as_ref())
-                        .filter(|m| m.appimage)
+                        .filter(|m| m.appimage && m.source.is_none())
                     && let Some(path) = entry.exec_target.as_deref().filter(|p| p.is_absolute())
                     && let Some(bytes) = crate::core::appimage_icon::preview(path)
                 {
@@ -1312,6 +1336,12 @@ fn error_text(e: &CoreError) -> String {
     }
 }
 
+/// Ctrl+N, and nothing with more keys held down.
+fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
+    let n = matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("n"));
+    (n && modifiers == Modifiers::CTRL).then_some(Message::OpenNew)
+}
+
 /// What Esc does: the same as the cancel button of the open dialog, else close the drawer.
 fn escape_message(dialog: Option<&Dialog>, drawer_open: bool) -> Option<Message> {
     match dialog {
@@ -1365,6 +1395,18 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_n_opens_new_and_nothing_else_does() {
+        let hit = |c: &str, m| shortcut(&Key::Character(c.into()), m).is_some();
+        let ctrl = Modifiers::CTRL;
+        assert!(hit("n", ctrl) && hit("N", ctrl), "caps lock");
+        assert!(!hit("n", Modifiers::empty()) && !hit("m", ctrl));
+        for extra in [Modifiers::SHIFT, Modifiers::ALT, Modifiers::LOGO] {
+            assert!(!hit("n", ctrl | extra), "{extra:?}");
+        }
+        assert!(!hit("n", Modifiers::LOGO));
+    }
+
+    #[test]
     fn error_texts_carry_the_useful_detail() {
         let t = error_text(&CoreError::UnsafePath("/h/50%off.sh".into()));
         assert!(t.contains("/h/50%off.sh") && t.contains("rename"), "{t}");
@@ -1403,6 +1445,7 @@ mod tests {
             handle: Default::default(),
             own: false,
             update: None,
+            problem: None,
             menu: None,
             desktop: on.then(|| Managed {
                 path: format!("/h/Desktop/{id}").into(),

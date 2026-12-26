@@ -124,6 +124,15 @@ notices-updates =
         [one] 1 new version found
        *[other] { $count } new versions found
     }
+target-missing = Target not found: { $path }
+app-not-installed = App not found, probably uninstalled
+notices-problems =
+    { $count ->
+        [one] 1 launcher cannot find its target
+       *[other] { $count } launchers cannot find their targets
+    }
+remove-missing-target = The target was not found. Is it on a drive that is not connected right now?
+remove-not-installed = The app was not found. Is it on a drive that is not connected right now?
 notices-show = Show
 notices-show-all = Show all
 update-search = Look for new AppImage versions at start

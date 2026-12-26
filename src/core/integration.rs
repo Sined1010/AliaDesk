@@ -150,6 +150,16 @@ pub fn list_managed(dirs: &XdgDirs) -> Vec<Managed> {
     out
 }
 
+/// The program, file or folder of an own entry does not exist. A folder that cannot be read
+/// and a target that is no path (web link, program with arguments) never count.
+pub fn target_missing(m: &Managed) -> bool {
+    m.source.is_none()
+        && m.exec_target.as_deref().is_some_and(|t| {
+            t.is_absolute()
+                && fs::metadata(t).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+}
+
 /// The first launcher (app folders, autostart and desktop, foreign ones included) that names
 /// this file, `skip` aside. Compares the raw text without quoting, so one hit too many is
 /// possible.

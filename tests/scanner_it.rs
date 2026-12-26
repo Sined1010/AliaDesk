@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use aliadesk::core::entry::{AppEntry, Format};
 use aliadesk::core::paths::XdgDirs;
-use aliadesk::core::scanner::scan;
+use aliadesk::core::scanner::{installed_ids, scan};
 use std::fs;
 use std::path::PathBuf;
 
@@ -211,4 +211,30 @@ fn appimage_marker_counts_even_without_suffix() {
     let f = |n: &str| r.iter().find(|a| a.name == n).unwrap().format;
     assert_eq!(f("T"), Format::AppImage);
     assert_eq!(f("S"), Format::User);
+}
+
+#[test]
+fn installed_ids_include_hidden_and_broken_files() {
+    let f = Fx::new();
+    f.put("usr/share/applications/a.desktop", &app("A", ""));
+    f.put(
+        "usr/share/applications/kde/hidden.desktop",
+        &app("H", "Hidden=true\nNoDisplay=true\n"),
+    );
+    f.put("usr/share/applications/broken.desktop", "not a launcher");
+    f.put(
+        "home/.local/share/applications/link.desktop",
+        "[Desktop Entry]\nType=Link\nName=L\nURL=https://example.org\n",
+    );
+    let mut ids: Vec<_> = installed_ids(&f.dirs()).into_iter().collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            "a.desktop",
+            "broken.desktop",
+            "kde-hidden.desktop",
+            "link.desktop"
+        ]
+    );
 }

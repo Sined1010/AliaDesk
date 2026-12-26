@@ -9,6 +9,15 @@ use crate::fl;
 use cosmic::iced::{Alignment, Length, advanced::text::Wrapping};
 use cosmic::prelude::*;
 use cosmic::widget;
+use std::{collections::HashSet, path::PathBuf};
+
+/// Why the launcher of a row does not work any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    MissingTarget(PathBuf),
+    /// A desktop copy whose app is gone.
+    NotInstalled,
+}
 
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -24,6 +33,7 @@ pub struct Row {
     pub desktop: Option<Managed>,
     /// A newer file of this AppImage.
     pub update: Option<Found>,
+    pub problem: Option<Problem>,
 }
 
 impl Row {
@@ -33,7 +43,12 @@ impl Row {
     }
 
     pub fn has_notice(&self) -> bool {
-        self.update.is_some()
+        self.update.is_some() || self.problem.is_some()
+    }
+
+    /// A copy of another app's launcher can only be removed.
+    pub fn can_edit(&self) -> bool {
+        self.own && self.problem != Some(Problem::NotInstalled)
     }
 
     pub fn on_desktop(&self) -> bool {
@@ -41,12 +56,19 @@ impl Row {
     }
 }
 
+/// Rows with a new version, and other rows with a problem.
+pub fn count_notices(rows: &[Row]) -> (usize, usize) {
+    let updates = rows.iter().filter(|r| r.update.is_some()).count();
+    let all = rows.iter().filter(|r| r.has_notice()).count();
+    (updates, all - updates)
+}
+
 /// Sets the hint about a newer file on every own row, and clears old ones.
 pub fn apply_updates(rows: &mut [Row], found: &[Found]) {
     for row in rows {
         let target = row
             .entry()
-            .filter(|_| row.own)
+            .filter(|m| row.own && m.source.is_none())
             .and_then(|m| m.exec_target.as_deref());
         row.update = found
             .iter()
@@ -55,10 +77,13 @@ pub fn apply_updates(rows: &mut [Row], found: &[Found]) {
     }
 }
 
-/// Scanned apps plus own desktop-only entries, sorted by name.
+/// Scanned apps plus own desktop-only entries and desktop copies of apps that are not in
+/// `installed`, sorted by name. `missing` tells whether the target of an entry is gone.
 pub fn build(
     apps: Vec<AppEntry>,
     managed: &[Managed],
+    installed: &HashSet<String>,
+    missing: impl Fn(&Managed) -> bool,
     icon: impl Fn(Option<&str>) -> String,
 ) -> Vec<Row> {
     let own_menu: Vec<&Managed> = managed
@@ -121,14 +146,20 @@ pub fn build(
                 menu,
                 desktop,
                 update: None,
+                problem: None,
             }
         })
         .collect();
 
-    for (j, d) in own_desk.iter().enumerate() {
-        if pair.contains(&Some(j)) {
-            continue;
-        }
+    let own_only = own_desk
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| !pair.contains(&Some(*j)))
+        .map(|(_, d)| *d);
+    let orphans = managed.iter().filter(|m| {
+        m.location == Location::Desktop && m.source.as_ref().is_some_and(|s| !installed.contains(s))
+    });
+    for d in own_only.chain(orphans) {
         let app = AppEntry {
             id: d
                 .path
@@ -152,9 +183,18 @@ pub fn build(
             app,
             own: true,
             menu: None,
-            desktop: Some((*d).clone()),
+            desktop: Some(d.clone()),
             update: None,
+            problem: d.source.is_some().then_some(Problem::NotInstalled),
         });
+    }
+    for row in &mut rows {
+        let broken = row.menu.iter().chain(&row.desktop).find(|m| missing(m));
+        if row.own
+            && let Some(target) = broken.and_then(|m| m.exec_target.clone())
+        {
+            row.problem = Some(Problem::MissingTarget(target));
+        }
     }
     rows.sort_by_cached_key(|r| r.app.name.to_lowercase());
     rows
@@ -263,6 +303,14 @@ fn view(
                 widget::button::standard(fl!("replace-confirm"))
                     .on_press_maybe(idle.then(|| Message::UpdateRow(row.app.id.clone()))),
             );
+    } else if let Some(p) = &row.problem {
+        let hint = match p {
+            Problem::MissingTarget(t) => {
+                fl!("target-missing", path = t.display().to_string())
+            }
+            Problem::NotInstalled => fl!("app-not-installed"),
+        };
+        text = text.push(widget::text::caption(hint).wrapping(Wrapping::WordOrGlyph));
     }
     let id = row.app.id.clone();
     let button = |icon: &'static str, tip: String, msg: Message| {
@@ -296,7 +344,7 @@ fn view(
             .push(format)
     };
     let controls = controls
-        .push_maybe(row.own.then(|| {
+        .push_maybe(row.can_edit().then(|| {
             button(
                 "edit-symbolic",
                 fl!("edit"),
@@ -339,7 +387,6 @@ fn view(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     const MENU: &str = "/h/.local/share/applications";
     const DESK: &str = "/h/Desktop";
@@ -373,7 +420,14 @@ mod tests {
     }
 
     fn rows(apps: Vec<AppEntry>, managed: &[Managed]) -> Vec<Row> {
-        build(apps, managed, |i| i.unwrap_or("fallback").into())
+        let ids = apps.iter().map(|a| a.id.clone()).collect();
+        build(
+            apps,
+            managed,
+            &ids,
+            |_| false,
+            |i| i.unwrap_or("fallback").into(),
+        )
     }
 
     use cosmic::iced::{
@@ -623,10 +677,49 @@ mod tests {
             Some("gone.desktop"),
             None,
         );
-        let r = rows(vec![], &[img, copy]);
-        // a copy of an app that is no longer installed gets no row
+        // hidden or broken, but still there: no row
+        let ids = HashSet::from(["gone.desktop".to_owned()]);
+        let managed = [img, copy];
+        let r = build(vec![], &managed, &ids, |_| false, |_| String::new());
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].app.format, Format::AppImage);
         assert_eq!(r[0].app.id, "aliadesk-tool.desktop");
+        // no longer installed: a row that can only be removed
+        let r = rows(vec![], &managed);
+        assert_eq!(r.len(), 2);
+        let gone = r.iter().find(|r| r.app.id == "gone.desktop").unwrap();
+        assert!(gone.own && gone.on_desktop() && !gone.can_edit());
+        assert_eq!(gone.problem, Some(Problem::NotInstalled));
+        assert!(gone.has_notice());
+    }
+
+    #[test]
+    fn missing_targets_are_marked_and_an_update_keeps_the_mark() {
+        let path = format!("{MENU}/a.desktop");
+        let mut e = m(
+            &path,
+            Location::Menu,
+            None,
+            Some("/h/Applications/A-1.AppImage"),
+        );
+        e.appimage = true;
+        let ids = HashSet::new();
+        let apps = vec![app("a.desktop", &path), app("b.desktop", "/usr/b.desktop")];
+        let mut r = build(apps, &[e], &ids, |_| true, |_| String::new());
+        let missing = Some(Problem::MissingTarget(
+            "/h/Applications/A-1.AppImage".into(),
+        ));
+        assert_eq!((&r[0].problem, &r[1].problem), (&missing, &None));
+        assert!(r[0].can_edit());
+        assert_eq!(count_notices(&r), (0, 1));
+        let found = Found {
+            old: "/h/Applications/A-1.AppImage".into(),
+            new: "/h/Downloads/A-2.AppImage".into(),
+            version: Some("2".into()),
+        };
+        apply_updates(&mut r, &[found]);
+        assert_eq!(count_notices(&r), (1, 0), "the update wins");
+        apply_updates(&mut r, &[]);
+        assert_eq!(count_notices(&r), (0, 1), "and hides nothing for good");
     }
 }

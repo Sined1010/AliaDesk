@@ -2,7 +2,7 @@
 //! Removing own entries: a plain confirmation, or the graded AppImage dialog.
 
 use super::app::Message;
-use super::list::Row;
+use super::list::{Problem, Row};
 use crate::core::appimage::RemoveScope;
 use crate::fl;
 use cosmic::prelude::*;
@@ -24,18 +24,24 @@ pub fn view(m: &Manage, busy: bool) -> Element<'_, Message> {
     let confirm = |label: String| {
         widget::button::destructive(label).on_press_maybe((!busy).then_some(Message::ConfirmRemove))
     };
+    // a drive that is not connected looks the same as a deleted target
+    let hint = |row: &Row, body: String| match &row.problem {
+        Some(Problem::MissingTarget(_)) => format!("{body}\n\n{}", fl!("remove-missing-target")),
+        Some(Problem::NotInstalled) => format!("{body}\n\n{}", fl!("remove-not-installed")),
+        None => body,
+    };
     match m {
         Manage::Remove(row) => widget::dialog()
             .title(fl!("remove-title", name = row.app.name.as_str()))
-            .body(fl!("remove-body"))
+            .body(hint(row, fl!("remove-body")))
             .primary_action(confirm(fl!("remove")))
             .secondary_action(cancel),
         Manage::AppImage(row, path) => {
             let d = widget::dialog()
                 .title(fl!("remove-title", name = row.app.name.as_str()))
-                .body(fl!(
-                    "remove-appimage-body",
-                    path = path.display().to_string()
+                .body(hint(
+                    row,
+                    fl!("remove-appimage-body", path = path.display().to_string()),
                 ))
                 .primary_action(
                     widget::button::destructive(fl!("remove-everything"))
