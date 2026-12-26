@@ -61,6 +61,16 @@ impl XdgDirs {
     }
 }
 
+/// The system's download folder. `None` if there is none.
+pub fn download_dir(home: &Path) -> Option<PathBuf> {
+    unless_home(dirs::download_dir(), home)
+}
+
+/// A user folder set to the home folder is switched off (xdg-user-dirs).
+fn unless_home(dir: Option<PathBuf>, home: &Path) -> Option<PathBuf> {
+    dir.filter(|d| d != home)
+}
+
 /// Desktop file ID: path relative to `app_dir` with `/` replaced by `-`.
 pub fn desktop_file_id(app_dir: &Path, file: &Path) -> Option<String> {
     let rel = file.strip_prefix(app_dir).ok()?.to_str()?;
@@ -94,6 +104,16 @@ mod tests {
         .collect();
         assert_eq!(x.app_dirs(), want);
         assert_eq!(x.menu_dir(), PathBuf::from("/h/.local/share/applications"));
+    }
+
+    /// `XDG_DOWNLOAD_DIR="$HOME/"` is how the folder is switched off.
+    #[test]
+    fn download_dir_equal_to_home_counts_as_none() {
+        let home = Path::new("/h");
+        let dir = |p: &str| unless_home(Some(p.into()), home);
+        assert_eq!(dir("/h/Downloads"), Some("/h/Downloads".into()));
+        assert_eq!(dir("/h/"), None);
+        assert_eq!(unless_home(None, home), None);
     }
 
     #[test]

@@ -17,8 +17,9 @@ use crate::core::fsops::make_executable;
 use crate::core::generator::{self, CATEGORIES};
 use crate::core::icons::{IconCheck, check_icon, icon_or_fallback};
 use crate::core::integration::{self, DesktopStatus, Managed};
-use crate::core::paths::XdgDirs;
+use crate::core::paths::{self, XdgDirs};
 use crate::core::scanner;
+use crate::core::updates::{self, Found};
 use crate::fl;
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::dialog::file_chooser::{self, FileFilter};
@@ -74,6 +75,14 @@ pub struct AppModel {
     picking: Option<PickTarget>,
     /// Result of the last folder scan; `None` until the user scans.
     scan: Option<Vec<PathBuf>>,
+    /// Newer AppImage files from the last search; applied again after every load.
+    found: Vec<Found>,
+    /// Counts searches, so a late result of an older one is dropped.
+    search_gen: u64,
+    /// The list shows only rows with a notice.
+    only_notices: bool,
+    /// The system's download folder, read once.
+    system_downloads: Option<PathBuf>,
     /// Counts opened forms, so a late `Saved` never lands in a newer form.
     form_gen: u64,
     /// Refused AppImage folder, shown in the settings drawer.
@@ -104,7 +113,12 @@ pub enum Message {
     OpenNew,
     /// Edit the own row with this app id.
     Edit(String),
-    Opened(Vec<Managed>, Result<NewEntry, Arc<CoreError>>),
+    /// The entry to edit is read; the path is a new version to switch to.
+    Opened(
+        Vec<Managed>,
+        Option<PathBuf>,
+        Result<NewEntry, Arc<CoreError>>,
+    ),
     Form(Field),
     PickFile(PickTarget),
     Picked(Option<PathBuf>),
@@ -124,6 +138,14 @@ pub enum Message {
     ResetAppImageDir,
     /// Background check of this stored folder: `true` = not allowed, the default applies.
     DirChecked(Option<PathBuf>, bool),
+    /// Result of the search with this number.
+    UpdatesFound(u64, Vec<Found>),
+    /// Switch the own row with this app id to the version found for it.
+    UpdateRow(String),
+    ShowNotices(bool),
+    SetUpdateSearch(bool),
+    /// `None`: back to the system's folder.
+    SetDownloadDir(Option<PathBuf>),
     /// Remove the own row with this app id.
     OpenManage(String),
     RemoveAppImage(RemoveScope),
@@ -186,6 +208,10 @@ impl cosmic::Application for AppModel {
             dialog: None,
             picking: None,
             scan: None,
+            found: Vec::new(),
+            search_gen: 0,
+            only_notices: false,
+            system_downloads: paths::download_dir(&XdgDirs::from_env().home),
             form_gen: 0,
             dir_error: None,
             dir_rejected: false,
@@ -203,7 +229,8 @@ impl cosmic::Application for AppModel {
         };
         let title = app.update_title();
         let check = app.check_dir();
-        (app, Task::batch([title, load(), check]))
+        let search = app.search_updates();
+        (app, Task::batch([title, load(), check, search]))
     }
 
     fn header_start(&self) -> Vec<Element<'_, Self::Message>> {
@@ -259,6 +286,7 @@ impl cosmic::Application for AppModel {
                     self.dir_rejected,
                     self.scan.as_deref(),
                     self.dir_error.as_deref(),
+                    self.system_downloads.as_deref(),
                     self.busy,
                 ),
                 Message::ToggleSettings,
@@ -332,7 +360,31 @@ impl cosmic::Application for AppModel {
                 self.pending_toggle.is_some(),
             )
         };
-        let content = widget::column::with_capacity(4)
+        let updates = self.rows.iter().filter(|r| r.update.is_some()).count();
+        let notices = (updates > 0).then(|| {
+            let button = if self.only_notices {
+                fl!("notices-show-all")
+            } else {
+                fl!("notices-show")
+            };
+            widget::container(
+                widget::row::with_capacity(2)
+                    .push(
+                        widget::text::body(fl!("notices-updates", count = updates))
+                            .width(Length::Fill),
+                    )
+                    .push(
+                        widget::button::standard(button)
+                            .on_press(Message::ShowNotices(!self.only_notices)),
+                    )
+                    .spacing(space.space_s)
+                    .align_y(cosmic::iced::Alignment::Center),
+            )
+            .class(cosmic::theme::Container::Card)
+            .padding(space.space_xs)
+            .width(Length::Fill)
+        });
+        let content = widget::column::with_capacity(5)
             .push_maybe(banner.map(|b| {
                 widget::container(widget::text::body(b))
                     .class(cosmic::theme::Container::custom(
@@ -348,6 +400,7 @@ impl cosmic::Application for AppModel {
                     .on_clear(Message::Search(String::new())),
             )
             .push(super::filter_bar::view(&self.filters))
+            .push_maybe(notices)
             .push(list)
             .spacing(space.space_s)
             .padding(space.space_s);
@@ -364,6 +417,7 @@ impl cosmic::Application for AppModel {
         match message {
             Message::Search(q) => {
                 self.query = q;
+                self.only_notices = false;
                 self.refresh_list();
             }
             Message::SetFilter(id) => {
@@ -371,6 +425,7 @@ impl cosmic::Application for AppModel {
                     self.kept.clear();
                 }
                 self.filters.activate(id);
+                self.only_notices = false;
                 self.refresh_list();
                 let key = self.filter().key().to_owned();
                 if let Some(h) = &self.config_handle {
@@ -389,25 +444,39 @@ impl cosmic::Application for AppModel {
                 if let Some(id) = id {
                     self.filters.activate(id);
                 }
+                let search = |c: &Config| {
+                    (
+                        c.skip_update_search,
+                        c.download_dir.clone(),
+                        c.appimage_dir.clone(),
+                    )
+                };
+                let search_changed = search(&self.config) != search(&config);
                 self.config = config;
                 self.refresh_list();
                 // the AppImage folder may have changed: an open overwrite question is void
                 if let Some(Dialog::Form(d)) = &mut self.dialog {
                     d.overwrite = None;
                 }
-                return self.check_dir();
+                let check = self.check_dir();
+                if search_changed {
+                    return Task::batch([check, self.search_updates()]);
+                }
+                return check;
             }
             Message::Reload if !self.busy => {
                 self.busy = true;
-                return load();
+                return Task::batch([load(), self.search_updates()]);
             }
             Message::Reload => {}
-            Message::Loaded(Ok((rows, status))) => {
+            Message::Loaded(Ok((mut rows, status))) => {
+                list::apply_updates(&mut rows, &self.found);
                 // Keep native switch animation state if the row layout is unchanged.
                 let same_layout = self.rows.len() == rows.len()
                     && self.rows.iter().zip(&rows).all(|(a, b)| {
                         a.app == b.app
                             && a.own == b.own
+                            && a.update == b.update
                             && (self.filter() != Filter::OnDesktop
                                 || a.on_desktop() == b.on_desktop()
                                 || self.kept.contains(&a.app.id))
@@ -455,15 +524,39 @@ impl cosmic::Application for AppModel {
                 };
                 return blocking(
                     move |_| integration::load(&first),
-                    move |r| Message::Opened(ms, r),
+                    move |r| Message::Opened(ms, None, r),
+                );
+            }
+            Message::UpdateRow(id) if !self.busy => {
+                let Some(row) = self.row(&id) else {
+                    return Task::none();
+                };
+                let Some(new) = row.update.map(|f| f.new) else {
+                    return Task::none();
+                };
+                let ms: Vec<Managed> = row.menu.into_iter().chain(row.desktop).collect();
+                let Some(first) = ms.first().cloned() else {
+                    return Task::none();
+                };
+                return blocking(
+                    move |_| integration::load(&first),
+                    move |r| Message::Opened(ms, Some(new), r),
                 );
             }
             // a dialog opened meanwhile wins
-            Message::Opened(ms, Ok(e)) if self.dialog.is_none() => {
-                return self.open_form(Draft::edit(e, ms));
+            Message::Opened(ms, new, Ok(e)) if self.dialog.is_none() => {
+                let mut d = Draft::edit(e, ms);
+                if let Some(new) = new {
+                    d.set_path(PickTarget::NewVersion, new);
+                    if let Some(r) = &mut d.replace {
+                        r.quick = true;
+                    }
+                }
+                let form = self.open_form(d);
+                return Task::batch([form, self.probe_replace()]);
             }
-            Message::Opened(_, Ok(_)) => {}
-            Message::Opened(_, Err(e)) => return self.toast(error_text(&e)),
+            Message::Opened(_, _, Ok(_)) => {}
+            Message::Opened(_, _, Err(e)) => return self.toast(error_text(&e)),
             Message::Form(f) => {
                 if let Some(Dialog::Form(d)) = &mut self.dialog {
                     d.update(f);
@@ -492,6 +585,8 @@ impl cosmic::Application for AppModel {
                         },
                         |r| Message::SetAppImageDir(r.ok().flatten()),
                     );
+                } else if t == PickTarget::DownloadDir {
+                    return self.update(Message::SetDownloadDir(Some(p)));
                 } else if let Some(Dialog::Form(d)) = &mut self.dialog {
                     d.set_path(t, p);
                     let probe = probe(d);
@@ -512,6 +607,7 @@ impl cosmic::Application for AppModel {
                 self.scan = None;
                 self.dir_error = None;
                 self.dir_rejected = false; // checked by the picker
+                return self.search_updates();
             }
             Message::SetAppImageDir(None) => self.dir_error = Some(fl!("appimage-dir-refused")),
             Message::ResetAppImageDir => {
@@ -524,6 +620,7 @@ impl cosmic::Application for AppModel {
                 self.scan = None;
                 self.dir_error = None;
                 self.dir_rejected = false;
+                return self.search_updates();
             }
             // a late result for a folder that is no longer stored is void
             Message::DirChecked(dir, rejected) => {
@@ -611,11 +708,11 @@ impl cosmic::Application for AppModel {
                     // the form was cancelled meanwhile
                     (Err(e), None) => {
                         let note = self.toast(error_text(&e));
-                        return Task::batch([note, load()]);
+                        return Task::batch([note, load(), self.search_updates()]);
                     }
                 }
                 // errors reload too (above): an update may have written one of two files
-                return load();
+                return Task::batch([load(), self.search_updates()]);
             }
             Message::OpenManage(id) if !self.busy => self.open_manage(&id),
             Message::RemoveAppImage(scope) => match self.dialog.take() {
@@ -673,6 +770,33 @@ impl cosmic::Application for AppModel {
                 }
                 self.refresh_list();
             }
+            Message::UpdatesFound(generation, found) => {
+                if generation == self.search_gen {
+                    self.set_found(found);
+                }
+            }
+            Message::ShowNotices(on) => {
+                self.only_notices = on;
+                self.refresh_list();
+            }
+            Message::SetUpdateSearch(on) => {
+                match &self.config_handle {
+                    Some(h) => {
+                        let _ = self.config.set_skip_update_search(h, !on); // nothing to show if it fails
+                    }
+                    None => self.config.skip_update_search = !on,
+                }
+                return self.search_updates();
+            }
+            Message::SetDownloadDir(dir) => {
+                match &self.config_handle {
+                    Some(h) => {
+                        let _ = self.config.set_download_dir(h, dir); // nothing to show if it fails
+                    }
+                    None => self.config.download_dir = dir,
+                }
+                return self.search_updates();
+            }
             Message::ScanAppImages => {
                 let dir = self.config.appimage_dir.clone();
                 return blocking(
@@ -696,6 +820,7 @@ impl cosmic::Application for AppModel {
             // blocked while a file operation runs
             Message::OpenNew
             | Message::Edit(_)
+            | Message::UpdateRow(_)
             | Message::OpenManage(_)
             | Message::Integrate(_) => {}
         }
@@ -725,13 +850,50 @@ impl AppModel {
         )
     }
 
+    /// Looks for newer files of our AppImages off the UI thread. Switched off, no folder is
+    /// read and old hints go away.
+    fn search_updates(&mut self) -> Task<cosmic::Action<Message>> {
+        self.search_gen += 1;
+        if self.config.skip_update_search {
+            self.set_found(Vec::new());
+            return Task::none();
+        }
+        let generation = self.search_gen;
+        let dir = self.config.appimage_dir.clone();
+        let downloads = self
+            .config
+            .download_dir
+            .clone()
+            .or_else(|| self.system_downloads.clone());
+        blocking(
+            move |d| {
+                let folders: Vec<_> = std::iter::once(appimage_dir(dir.as_deref(), &d.home))
+                    .chain(downloads)
+                    .collect();
+                Ok(updates::find(&integration::list_managed(d), &folders))
+            },
+            move |r| Message::UpdatesFound(generation, r.unwrap_or_default()),
+        )
+    }
+
+    fn set_found(&mut self, found: Vec<Found>) {
+        if found != self.found {
+            self.found = found;
+            list::apply_updates(&mut self.rows, &self.found);
+            self.refresh_list();
+        }
+    }
+
     fn refresh_list(&mut self) {
+        // the last notice is gone: back to the whole list
+        self.only_notices &= self.rows.iter().any(Row::has_notice);
         let indices = visible_indices(
             &self.rows,
             &self.kept,
             &self.query,
             self.filter(),
             self.config.show_hidden,
+            self.only_notices,
         );
         self.visible = list::Visible::new(&indices);
     }
@@ -932,17 +1094,22 @@ impl AppModel {
     }
 }
 
-/// Row indices the list shows; `kept` rows count as on the desktop.
+/// Row indices the list shows; `kept` rows count as on the desktop. `only_notices` shows
+/// every row with a notice, whatever the filter and the search say.
 fn visible_indices(
     rows: &[Row],
     kept: &HashSet<String>,
     query: &str,
     filter: Filter,
     show_hidden: bool,
+    only_notices: bool,
 ) -> Vec<usize> {
     rows.iter()
         .enumerate()
         .filter_map(|(i, r)| {
+            if only_notices {
+                return r.has_notice().then_some(i);
+            }
             let on_desktop = r.on_desktop() || kept.contains(&r.app.id);
             filter::matches(&r.app, on_desktop, r.own, query, filter, show_hidden).then_some(i)
         })
@@ -1045,7 +1212,10 @@ fn pick(t: PickTarget) -> Task<cosmic::Action<Message>> {
     }
     let folder = matches!(
         t,
-        PickTarget::Folder | PickTarget::Workdir | PickTarget::AppImageDir
+        PickTarget::Folder
+            | PickTarget::Workdir
+            | PickTarget::AppImageDir
+            | PickTarget::DownloadDir
     );
     Task::perform(
         async move {
@@ -1218,7 +1388,7 @@ mod tests {
     }
 
     #[test]
-    fn switched_off_apps_stay_in_the_desktop_tab() {
+    fn switched_off_apps_stay_in_the_desktop_tab_and_notices_can_be_shown_alone() {
         let row = |id: &str, on: bool| Row {
             app: crate::core::entry::AppEntry {
                 id: id.into(),
@@ -1232,6 +1402,7 @@ mod tests {
             icon: String::new(),
             handle: Default::default(),
             own: false,
+            update: None,
             menu: None,
             desktop: on.then(|| Managed {
                 path: format!("/h/Desktop/{id}").into(),
@@ -1243,9 +1414,9 @@ mod tests {
                 exec_target: None,
             }),
         };
-        let rows = [row("a", true), row("b", false), row("c", false)];
+        let mut rows = [row("a", true), row("b", false), row("c", false)];
         let kept: HashSet<String> = ["b".to_owned()].into();
-        let shown = |q: &str| visible_indices(&rows, &kept, q, Filter::OnDesktop, false);
+        let shown = |q: &str| visible_indices(&rows, &kept, q, Filter::OnDesktop, false, false);
         assert_eq!(
             shown(""),
             [0, 1],
@@ -1253,8 +1424,18 @@ mod tests {
         );
         assert_eq!(shown("a"), [0], "search still filters kept rows");
         assert_eq!(
-            visible_indices(&rows, &HashSet::new(), "", Filter::OnDesktop, false),
+            visible_indices(&rows, &HashSet::new(), "", Filter::OnDesktop, false, false),
             [0]
+        );
+        // "Anzeigen" lists exactly the counted rows, whatever filter and search say
+        rows[2].update = Some(Found {
+            old: "/h/c-1.AppImage".into(),
+            new: "/h/c-2.AppImage".into(),
+            version: None,
+        });
+        assert_eq!(
+            visible_indices(&rows, &kept, "a", Filter::OnDesktop, false, true),
+            [2]
         );
     }
 }

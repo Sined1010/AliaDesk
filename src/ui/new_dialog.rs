@@ -37,6 +37,7 @@ pub enum PickTarget {
     Workdir,
     Icon,
     AppImageDir,
+    DownloadDir,
 }
 
 /// Switching an AppImage to a new version; the draft's `file` is then the new one.
@@ -278,7 +279,7 @@ impl Draft {
                 self.icon = p.to_str().map(str::to_owned);
                 self.icon_warning = false;
             }
-            PickTarget::AppImageDir => {}
+            PickTarget::AppImageDir | PickTarget::DownloadDir => {}
         }
     }
 
@@ -1100,6 +1101,7 @@ mod tests {
             icon: "x".into(),
             own: true,
             menu: Some(managed("/h/m.desktop", Location::Menu)),
+            update: None,
             desktop: None,
         };
         use super::super::manage_dialog::{Manage, view as manage};
@@ -1111,11 +1113,14 @@ mod tests {
         let _ = manage(&Manage::Everything("/h/a.AppImage".into()), true);
         let mut cfg = super::super::config::Config::default();
         let found = vec![PathBuf::from("/h/Applications/x.AppImage")];
-        let _ = super::super::settings::view(&cfg, false, Some(&found), Some("e"), true);
-        let _ = super::super::settings::view(&cfg, false, Some(&[]), None, false);
+        let dl = Some(Path::new("/h/Downloads"));
+        let _ = super::super::settings::view(&cfg, false, Some(&found), Some("e"), dl, true);
+        let _ = super::super::settings::view(&cfg, false, Some(&[]), None, None, false);
         cfg.appimage_dir = Some("/".into());
-        let _ = super::super::settings::view(&cfg, true, None, None, false);
-        let _ = super::super::settings::view(&cfg, false, None, None, false);
+        cfg.download_dir = Some("/d".into());
+        let _ = super::super::settings::view(&cfg, true, None, None, dl, false);
+        cfg.skip_update_search = true;
+        let _ = super::super::settings::view(&cfg, false, None, None, dl, false);
     }
 
     #[test]

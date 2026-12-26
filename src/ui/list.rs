@@ -4,6 +4,7 @@
 use super::app::Message;
 use crate::core::entry::{AppEntry, Format};
 use crate::core::integration::{Location, Managed};
+use crate::core::updates::Found;
 use crate::fl;
 use cosmic::iced::{Alignment, Length, advanced::text::Wrapping};
 use cosmic::prelude::*;
@@ -21,11 +22,36 @@ pub struct Row {
     pub menu: Option<Managed>,
     /// The desktop file of this row, if any; `Some` means "on the desktop".
     pub desktop: Option<Managed>,
+    /// A newer file of this AppImage.
+    pub update: Option<Found>,
 }
 
 impl Row {
+    /// The own launcher this row is about, the menu entry first.
+    pub fn entry(&self) -> Option<&Managed> {
+        self.menu.as_ref().or(self.desktop.as_ref())
+    }
+
+    pub fn has_notice(&self) -> bool {
+        self.update.is_some()
+    }
+
     pub fn on_desktop(&self) -> bool {
         self.desktop.is_some()
+    }
+}
+
+/// Sets the hint about a newer file on every own row, and clears old ones.
+pub fn apply_updates(rows: &mut [Row], found: &[Found]) {
+    for row in rows {
+        let target = row
+            .entry()
+            .filter(|_| row.own)
+            .and_then(|m| m.exec_target.as_deref());
+        row.update = found
+            .iter()
+            .find(|f| target == Some(f.old.as_path()))
+            .cloned();
     }
 }
 
@@ -94,6 +120,7 @@ pub fn build(
                 own,
                 menu,
                 desktop,
+                update: None,
             }
         })
         .collect();
@@ -126,6 +153,7 @@ pub fn build(
             own: true,
             menu: None,
             desktop: Some((*d).clone()),
+            update: None,
         });
     }
     rows.sort_by_cached_key(|r| r.app.name.to_lowercase());
@@ -218,10 +246,23 @@ fn view(
         })
         .clone()
         .refreshed();
-    let mut text = widget::column::with_capacity(2)
+    let mut text = widget::column::with_capacity(4)
         .push(widget::text::body(&row.app.name).wrapping(Wrapping::WordOrGlyph));
     if let Some(c) = &row.app.comment {
         text = text.push(widget::text::caption(c).wrapping(Wrapping::WordOrGlyph));
+    }
+    if let Some(f) = &row.update {
+        let path = f.new.display().to_string();
+        let hint = match &f.version {
+            Some(v) => fl!("update-found", version = v.as_str(), path = path),
+            None => fl!("update-found-unversioned", path = path),
+        };
+        text = text
+            .push(widget::text::caption(hint).wrapping(Wrapping::WordOrGlyph))
+            .push(
+                widget::button::standard(fl!("replace-confirm"))
+                    .on_press_maybe(idle.then(|| Message::UpdateRow(row.app.id.clone()))),
+            );
     }
     let id = row.app.id.clone();
     let button = |icon: &'static str, tip: String, msg: Message| {
@@ -360,7 +401,12 @@ mod tests {
         entry.comment = Some("m".repeat(100));
         entry.format = Format::AppImage;
         entry.hidden = true;
-        let entries = rows(vec![entry], &[m("/app", Location::Menu, None, None)]);
+        let mut entries = rows(vec![entry], &[m("/app", Location::Menu, None, None)]);
+        entries[0].update = Some(Found {
+            old: "/app".into(),
+            new: format!("/{}", "p".repeat(100)).into(),
+            version: Some("2.0".into()),
+        });
         let mut item = view(&entries[0], true, true, false, true);
         let mut tree = Tree::new(&item);
         // 360 logical pixels minus the outer and inner margins.
@@ -371,10 +417,15 @@ mod tests {
         };
         assert!(info.bounds().y + info.size().height <= controls.bounds().y);
         let text = &info.children()[1];
-        for line in text.children() {
+        let [lines @ .., update] = text.children() else {
+            panic!("expected text")
+        };
+        assert_eq!(lines.len(), 3, "name, description and the new version");
+        for line in lines {
             assert!(line.size().height > 32., "unbroken text did not wrap");
             assert!(line.size().width <= text.size().width);
         }
+        assert!(update.size().width <= text.size().width);
         assert_eq!(controls.children().len(), 4);
         let mut right = 0.;
         for control in controls.children() {
@@ -529,6 +580,32 @@ mod tests {
         let z = by("aliadesk-z.desktop");
         assert!(z.own && z.on_desktop() && z.menu.is_none());
         assert_eq!(z.app.format, Format::User);
+    }
+
+    #[test]
+    fn updates_attach_to_the_row_of_the_old_file() {
+        let own = |id: &str, target: &str| {
+            let path = format!("{MENU}/{id}");
+            let mut e = m(&path, Location::Menu, None, Some(target));
+            e.appimage = true;
+            (app(id, &path), e)
+        };
+        let (a, ma) = own("a.desktop", "/h/Applications/A-1.AppImage");
+        let (b, mb) = own("b.desktop", "/h/Applications/B-1.AppImage");
+        let mut r = rows(vec![a, b, app("c.desktop", "/usr/c.desktop")], &[ma, mb]);
+        let found = Found {
+            old: "/h/Applications/B-1.AppImage".into(),
+            new: "/h/Downloads/B-2.AppImage".into(),
+            version: Some("2".into()),
+        };
+        apply_updates(&mut r, std::slice::from_ref(&found));
+        let got: Vec<_> = r.iter().map(|r| r.update.clone()).collect();
+        assert_eq!(got, [None, Some(found), None]);
+        apply_updates(&mut r, &[]);
+        assert!(
+            r.iter().all(|r| r.update.is_none()),
+            "an old hint goes away"
+        );
     }
 
     #[test]

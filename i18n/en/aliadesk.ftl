@@ -117,6 +117,18 @@ replace-delete = Delete old
 replace-confirm = Update
 replace-kept = The old file was kept.
 replace-kept-used = The old file was kept because it is still used by: { $path }
+update-found = New version { $version } found: { $path }
+update-found-unversioned = Another file with the same name found, probably newer: { $path }
+notices-updates =
+    { $count ->
+        [one] 1 new version found
+       *[other] { $count } new versions found
+    }
+notices-show = Show
+notices-show-all = Show all
+update-search = Look for new AppImage versions at start
+download-dir = Folder searched as well: { $path }
+download-dir-none = No download folder set up
 appimage-dir = AppImage folder
 appimage-dir-default = ~/Applications (default)
 appimage-dir-refused = This folder cannot be the AppImage folder. Please choose neither / nor your home folder nor a folder above it.

@@ -117,6 +117,18 @@ replace-delete = Alte löschen
 replace-confirm = Aktualisieren
 replace-kept = Die alte Datei wurde behalten.
 replace-kept-used = Die alte Datei wurde behalten, weil sie noch benutzt wird von: { $path }
+update-found = Neue Version { $version } gefunden: { $path }
+update-found-unversioned = Andere Datei gleichen Namens gefunden, vermutlich neuer: { $path }
+notices-updates =
+    { $count ->
+        [one] 1 neue Version gefunden
+       *[other] { $count } neue Versionen gefunden
+    }
+notices-show = Anzeigen
+notices-show-all = Alle zeigen
+update-search = Beim Start nach neuen AppImage-Versionen suchen
+download-dir = Zusätzlich durchsuchter Ordner: { $path }
+download-dir-none = Kein Download-Ordner eingerichtet
 appimage-dir = AppImage-Ordner
 appimage-dir-default = ~/Applications (Standard)
 appimage-dir-refused = Dieser Ordner geht nicht als AppImage-Ordner. Bitte weder / noch den persönlichen Ordner noch einen Ordner darüber wählen.
