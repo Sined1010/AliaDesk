@@ -267,39 +267,32 @@ impl cosmic::Application for AppModel {
         ]
     }
 
-    fn context_drawer(&self) -> Option<cosmic::app::ContextDrawer<'_, Self::Message>> {
-        if !self.core.window.show_context {
-            return None;
-        }
+    // also drawn while the drawer slides out
+    fn context_drawer(&self) -> cosmic::widget::ContextDrawer<'_, Self::Message> {
         if self.about_open {
             // no links on the page, so the url callback is never called
-            return Some(
-                cosmic::app::context_drawer::about(
-                    &self.about,
-                    |_| Message::ToggleSettings,
-                    Message::ToggleSettings,
-                )
-                .title(fl!("about")),
-            );
-        }
-        Some({
-            cosmic::app::context_drawer(
-                settings::view(
-                    &self.config,
-                    self.dir_rejected,
-                    self.scan.as_deref(),
-                    self.dir_error.as_deref(),
-                    self.system_downloads.as_deref(),
-                    self.busy,
-                ),
+            return widget::context_drawer(
+                widget::about(&self.about, |_| Message::ToggleSettings),
                 Message::ToggleSettings,
             )
-            .title(fl!("settings"))
-        })
+            .title(fl!("about"));
+        }
+        widget::context_drawer(
+            settings::view(
+                &self.config,
+                self.dir_rejected,
+                self.scan.as_deref(),
+                self.dir_error.as_deref(),
+                self.system_downloads.as_deref(),
+                self.busy,
+            ),
+            Message::ToggleSettings,
+        )
+        .title(fl!("settings"))
     }
 
     fn on_escape(&mut self) -> Task<cosmic::Action<Self::Message>> {
-        match escape_message(self.dialog.as_ref(), self.core.window.show_context) {
+        match escape_message(self.dialog.as_ref(), self.core.show_context()) {
             Some(m) => self.update(m),
             None => Task::none(),
         }
@@ -771,8 +764,10 @@ impl cosmic::Application for AppModel {
                 self.picking = None;
             }
             Message::ToggleSettings => {
-                let show = !self.core.window.show_context;
-                self.about_open = false;
+                let show = !self.core.show_context();
+                if show {
+                    self.about_open = false; // closing, the page stays until it is gone
+                }
                 self.set_show_context(show);
             }
             Message::ShowAbout => {

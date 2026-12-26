@@ -30,7 +30,7 @@ jobs:
             exit 1
           fi
       - run: cargo test --locked
-      - run: cargo install --locked cargo-deny@0.22.2
+      - run: cargo install --locked cargo-deny@0.22.3
       - run: cargo deny check
       - run: cargo install --locked cargo-deb@3.8.0
       - run: cargo deb --locked

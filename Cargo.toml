@@ -7,22 +7,22 @@ description = "Offline shortcut manager for the COSMIC desktop"
 publish = false
 
 [dependencies]
-iced_accessibility = { git = "https://github.com/pop-os/libcosmic.git", rev = "009fb9d4138f25615122c4ccc42d025472da9cdd", version = "=0.1.0" }
+iced_accessibility = { git = "https://github.com/pop-os/libcosmic.git", rev = "ea55b4848667f4ade977f81b302cf72e6a99e9b4", version = "=0.1.0" }
 squashfs_reader = "=0.1.1"
 png = "=0.18.1"
 i18n-embed = { version = "=0.16.0", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "=0.10.1"
 rust-embed = "=8.14.0"
-tokio = { version = "=1.54.1", features = ["rt", "macros"] }
+tokio = { version = "=1.55.0", features = ["rt", "macros"] }
 freedesktop-desktop-entry = "=0.8.4"
-freedesktop-icons = { package = "cosmic-freedesktop-icons", version = "=0.4.0", git = "https://github.com/pop-os/freedesktop-icons" }
+freedesktop-icons = { package = "cosmic-freedesktop-icons", version = "=0.4.0", git = "https://github.com/pop-os/freedesktop-icons", rev = "ab4c57b8e416c6af9297cb04d101889896fd9a92" }
 dirs = "=7.0.0"
-thiserror = "=2.0.21"
+thiserror = "=2.0.24"
 
 [dependencies.libcosmic]
 version = "=1.0.0"
 git = "https://github.com/pop-os/libcosmic.git"
-rev = "009fb9d4138f25615122c4ccc42d025472da9cdd"
+rev = "ea55b4848667f4ade977f81b302cf72e6a99e9b4"
 default-features = false
 features = ["winit", "wgpu", "wayland", "tokio", "a11y", "dbus-config", "multi-window", "single-instance", "xdg-portal", "about"]
 
