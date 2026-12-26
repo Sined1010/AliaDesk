@@ -10,10 +10,10 @@
   <summary>Offline shortcut manager for the COSMIC desktop</summary>
   <summary xml:lang="de">Offline-Verknüpfungsverwaltung für den COSMIC-Desktop</summary>
   <description>
-    <p>AliaDesk lists the apps installed on your system and lets you put a shortcut on your desktop or into the app menu. It can also create launchers for AppImage files.</p>
-    <p>It works completely offline: no HTTP, TLS or DNS code, no telemetry, nothing is ever executed.</p>
-    <p xml:lang="de">AliaDesk listet die installierten Apps auf und legt auf Wunsch eine Verknüpfung auf den Desktop oder ins App-Menü. Auch für AppImage-Dateien lassen sich Starter anlegen.</p>
-    <p xml:lang="de">Die App arbeitet vollständig offline: kein Code für HTTP, TLS oder DNS, keine Telemetrie, nichts wird jemals ausgeführt.</p>
+    <p>AliaDesk lists the apps installed on your system and lets you put a shortcut on your desktop. It can also create launchers for AppImage files, on the desktop and in the app menu, and switch them to a newer version of the file.</p>
+    <p>It works completely offline and never connects to the internet. It collects no data and never starts a program itself.</p>
+    <p xml:lang="de">AliaDesk listet die installierten Apps auf und legt auf Wunsch eine Verknüpfung auf den Desktop. Auch für AppImage-Dateien lassen sich Starter anlegen, auf dem Desktop und im App-Menü, und auf eine neuere Version der Datei umstellen.</p>
+    <p xml:lang="de">Die App arbeitet vollständig offline und verbindet sich nie mit dem Internet. Sie sammelt keine Daten und startet selbst nie ein Programm.</p>
   </description>
   <url type="homepage">https://github.com/Sined1010/AliaDesk</url>
   <url type="bugtracker">https://github.com/Sined1010/AliaDesk/issues</url>
@@ -36,6 +36,22 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Finds newer versions of your AppImages on your computer and switches your launchers to them</li>
+          <li>Asks whether to keep or delete the old version</li>
+          <li>Marks launchers whose target is missing and shortcuts of removed apps</li>
+          <li>Ctrl+N opens the form for a new launcher</li>
+        </ul>
+        <ul xml:lang="de">
+          <li>Findet neuere Versionen deiner AppImages auf dem Rechner und stellt die Starter darauf um</li>
+          <li>Fragt, ob die alte Version behalten oder gelöscht werden soll</li>
+          <li>Kennzeichnet Starter ohne Ziel und Verknüpfungen entfernter Apps</li>
+          <li>Strg+N öffnet das Formular für eine neue Verknüpfung</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-20"/>
   </releases>
 </component>

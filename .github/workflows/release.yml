@@ -60,6 +60,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS
+          # the tag must still point at the commit this package was built from
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           gh release create "$GITHUB_REF_NAME" ./*.deb SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \

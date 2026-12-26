@@ -70,4 +70,22 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
     - **„Versteckte Apps anzeigen“** blendet Apps mit dem Hinweis „versteckt“ ein und bleibt nach einem Neustart erhalten.
     - Eine noch nicht eingebundene AppImage in den Ordner legen und **„AppImages im Ordner suchen“** klicken. Sie wird aufgelistet. **„Integrieren“** öffnet das Formular mit „Am Ort lassen“.
 
+## Neue Version einer AppImage
+
+Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner verschieben“ und mit Menü und Desktop importieren. Eine Kopie davon als `Foo-1.3.AppImage` nach `~/Downloads` legen.
+
+24. **Suche beim Start:** AliaDesk neu starten. Über der Liste steht „1 neue Version gefunden“. **„Anzeigen“** zeigt nur diese Zeile mit vollem Pfad, „Alle zeigen“ und jeder Filterwechsel wieder die ganze Liste.
+25. **Abbrechen:** „Aktualisieren“ klicken. Die Frage nennt alte und neue Datei. Mit „Abbrechen“ und beim zweiten Mal mit Esc schließen. Nichts hat sich geändert.
+26. **Alte behalten:** „Aktualisieren“ → „Alte behalten“. Beide Dateien liegen in `~/Applications`, der Hinweis ist weg, und die App startet aus Menü und Desktop.
+27. **Alte löschen über den Stift:** `Foo-1.4.AppImage` nach `~/Downloads` legen. Stift → **„Neue Version wählen …“** → Datei wählen, Namen ändern, Speichern. „Abbrechen“ führt zurück ins Formular, die Änderung ist noch da. Noch einmal speichern und „Alte löschen“ wählen. `Foo-1.3.AppImage` ist weg, `Foo-1.2.AppImage` noch da.
+28. **Alte wird noch benutzt:** Vor dem Löschen einen Verweis anlegen, etwa `ln -s ~/Applications/Foo-1.4.AppImage ~/.local/bin/foo-test`. Danach auf 1.5 aktualisieren und „Alte löschen“ wählen. Die Meldung nennt den Verweis, und die Datei bleibt. Den Verweis wieder entfernen.
+29. **Gleicher Name:** Eine AppImage ohne Nummer im Namen einrichten, dann über den Stift eine andere Datei mit demselben Namen wählen und verschieben. Es kommt die Frage zum Überschreiben, keine zweite Frage zur alten Datei.
+30. **Einstellungen:** Die Suche ausschalten. Hinweise verschwinden sofort und bleiben nach einem Neustart weg. Wieder einschalten, einen anderen Ordner wählen und dort eine neuere Version ablegen. Sie wird nach „Neu einlesen“ gefunden.
+
+## Kaputte Starter und Tastatur
+
+31. **Ziel fehlt:** Eine Verknüpfung auf eine Testdatei anlegen, die Datei umbenennen und neu einlesen. Die Zeile zeigt „Ziel nicht gefunden“ mit Pfad. Der Mülleimer fragt nach einem nicht verbundenen Laufwerk.
+32. **App deinstalliert:** Eine entbehrliche App auf den Desktop legen, sie deinstallieren und neu einlesen. Die Zeile bleibt mit „App nicht gefunden, vermutlich deinstalliert“, hat einen Mülleimer und keinen Stift.
+33. **Strg+N** öffnet das Formular für eine neue Verknüpfung, auch wenn das Suchfeld aktiv ist. Bei offenem, halb ausgefülltem Formular ändert Strg+N nichts.
+
 **Am Ende** alle Testeinträge mit AliaDesk entfernen und prüfen, dass in `~/Schreibtisch` und `~/.local/share/applications` keine `aliadesk-*`-Dateien übrig sind.
