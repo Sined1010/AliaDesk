@@ -879,3 +879,155 @@ fn remove_does_not_report_a_missing_file_as_kept() {
     assert_eq!((r.deleted_file, r.kept_file), (None, None));
     assert!(u.targets().is_empty());
 }
+
+/// The launcher names the old file through a linked folder and the file is gone: after the
+/// move that path leads to the new file.
+#[test]
+fn replace_never_deletes_the_new_file_through_a_linked_folder() {
+    let mut u = Upd::named("App.AppImage", "dl/App.AppImage");
+    fs::remove_file(&u.old).unwrap();
+    symlink(u.f.ai_dir(), u.f.p("home/linked")).unwrap();
+    u.old = u.f.p("home/linked/App.AppImage");
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!((r.deleted_file, r.kept), (None, None));
+    assert_eq!(fs::read(&r.appimage).unwrap(), newer());
+}
+
+#[test]
+fn replace_moving_the_new_file_takes_its_own_launchers_along() {
+    let u = Upd::new();
+    let mut e = load(&u.row()[0]).unwrap();
+    (e.name, e.kind) = ("Newer".into(), Kind::AppImage(u.new.clone()));
+    create(&u.f.dirs(), &e, true, true).unwrap();
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!(u.targets(), vec![r.appimage; 4]);
+}
+
+/// Autostart entries, links to the file and the `\\s` spelling of a space count as use.
+#[test]
+fn replace_keeps_old_file_for_autostart_links_and_escaped_names() {
+    let entry = |exec: &str| format!("[Desktop Entry]\nType=Application\nName=X\nExec={exec}\n");
+    for case in ["autostart", "link in folder", "command", "escaped"] {
+        let u = Upd::named("My App-1.2.AppImage", "dl/My App-1.3.AppImage");
+        let user = match case {
+            "autostart" => {
+                let p = u.f.p("home/.config/autostart/x.desktop");
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::write(&p, entry(&format!("\"{}\"", u.old.display()))).unwrap();
+                p
+            }
+            "link in folder" => {
+                let p = u.f.ai_dir().join("current.AppImage");
+                symlink(&u.old, &p).unwrap();
+                p
+            }
+            "command" => {
+                let p = u.f.p("home/.local/bin/my-app");
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                symlink(&u.old, &p).unwrap();
+                p
+            }
+            _ => {
+                let p = u.f.p("home/.local/share/applications/x.desktop");
+                let name = u.old.file_name().unwrap().to_str().unwrap();
+                fs::write(&p, entry(&name.replace(' ', "\\s"))).unwrap();
+                p
+            }
+        };
+        let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+        assert_eq!(r.kept, Some(Kept::UsedBy(user)), "{case}");
+        assert!(u.old.exists(), "{case}");
+    }
+}
+
+/// Everything is switched by then, so a file that cannot be deleted is no failure.
+#[test]
+fn replace_reports_an_undeletable_old_file_as_kept() {
+    let mut u = Upd::new();
+    let sub = u.f.ai_dir().join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::rename(&u.old, sub.join("App-1.2.AppImage")).unwrap();
+    u.old = sub.join("App-1.2.AppImage");
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o555)).unwrap();
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete);
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+    let r = r.unwrap();
+    assert_eq!((r.deleted_file, r.kept), (None, Some(Kept::ByRule)));
+    assert_eq!(u.targets(), [r.appimage.clone(), r.appimage]);
+}
+
+#[test]
+fn replace_checks_every_launcher_before_moving_the_file() {
+    // the edited launcher is gone, or another one cannot be rendered
+    for gone in [true, false] {
+        let u = Upd::new();
+        let row = u.row();
+        let entry = load(&row[0]).unwrap();
+        if gone {
+            fs::remove_file(&row[0].path).unwrap();
+        } else {
+            let mut e = entry.clone();
+            e.name = "Second".into();
+            let p = create(&u.f.dirs(), &e, true, false).unwrap();
+            let text = fs::read_to_string(&p[0]).unwrap();
+            let bad: Vec<_> = text
+                .lines()
+                .filter(|l| !l.starts_with("Categories="))
+                .chain(["Categories=Unknown;\n"])
+                .collect();
+            fs::write(&p[0], bad.join("\n")).unwrap();
+        }
+        let o = ReplaceOptions {
+            placement: Placement::Move,
+            make_executable: true,
+            overwrite_appimage: Overwrite::Never,
+            old_file: OldFile::Delete,
+        };
+        let r = replace(&u.f.dirs(), &u.f.ai_dir(), &u.old, &u.new, &row, &entry, &o);
+        assert!(r.is_err() && u.new.exists() && u.old.exists(), "{r:?}");
+        assert!(!u.f.ai_dir().join("App-1.3.AppImage").exists());
+    }
+}
+
+/// The desktop is read-only: other launchers go first, then the edited row, and a
+/// repetition finishes the rest.
+#[test]
+fn replace_stopped_halfway_can_be_repeated() {
+    for other in [false, true] {
+        let u = Upd::new();
+        if other {
+            let mut e = load(&u.row()[0]).unwrap();
+            e.name = "Second".into();
+            create(&u.f.dirs(), &e, true, false).unwrap(); // desktop only
+        }
+        let desk = u.f.p("home/Desktop");
+        fs::set_permissions(&desk, fs::Permissions::from_mode(0o555)).unwrap();
+        let e = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap_err();
+        fs::set_permissions(&desk, fs::Permissions::from_mode(0o755)).unwrap();
+        let CoreError::Unfinished { kept, .. } = e else {
+            panic!("{e}");
+        };
+        let row = u.row();
+        let menu = row.iter().find(|m| m.location == Location::Menu).unwrap();
+        let expected = if other { &u.old } else { &kept };
+        assert_eq!(menu.exec_target.as_ref(), Some(expected), "row goes last");
+        assert!(u.old.exists());
+        let r = u.run(&kept, Placement::InPlace, OldFile::Delete).unwrap();
+        assert_eq!(r.deleted_file, Some(u.old.clone()));
+        assert!(u.targets().iter().all(|t| *t == kept));
+    }
+}
+
+#[test]
+fn replace_keeps_a_chosen_icon() {
+    let u = Upd::new();
+    let icon = u.f.p("home/my.png").display().to_string();
+    fs::write(&icon, "x").unwrap();
+    let mut e = load(&u.row()[0]).unwrap();
+    (e.name, e.icon) = ("Second".into(), Some(icon.clone()));
+    create(&u.f.dirs(), &e, true, false).unwrap();
+    u.run(&u.new, Placement::Move, OldFile::Keep).unwrap();
+    let all = list_managed(&u.f.dirs());
+    let m = all.iter().find(|m| m.name == "Second").unwrap();
+    assert_eq!(load(m).unwrap().icon, Some(icon));
+}

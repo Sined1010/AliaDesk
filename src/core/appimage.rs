@@ -245,7 +245,7 @@ pub struct ReplaceOptions {
 /// Why the old file stayed although it should be deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kept {
-    /// Outside the AppImage folder, a symlink, no AppImage: see `deletable`.
+    /// Outside the AppImage folder, a symlink, no AppImage (see `deletable`), or read-only.
     ByRule,
     /// This launcher still names it.
     UsedBy(PathBuf),
@@ -278,6 +278,16 @@ pub fn placing(appimage_dir: &Path, old: &Path, new: &Path) -> Placing {
             Placement::InPlace
         },
     }
+}
+
+/// A symlink to `file` in the AppImage folder or in the user's command folders.
+fn link_to(dirs: &XdgDirs, appimage_dir: &Path, file: &Path) -> Option<PathBuf> {
+    let bin = [".local/bin", "bin"].map(|d| dirs.home.join(d));
+    std::iter::once(appimage_dir)
+        .chain(bin.iter().map(PathBuf::as_path))
+        .filter_map(|d| fs::read_dir(d).ok())
+        .flat_map(|rd| rd.flatten().map(|e| e.path()))
+        .find(|p| p != file && p.is_symlink() && same_path(p, file))
 }
 
 /// What the UI must know before it asks about a replacement.
@@ -327,7 +337,6 @@ pub fn replace(
         }
         _ => folder_target(dirs, appimage_dir, &import_name(new)?, o.overwrite_appimage)?,
     };
-    let over_old = same_path(&target, old);
 
     // Everything is read and rendered before a file is touched. Copies of installed apps
     // (`source`) stay as they are: `update` would drop their translations and source.
@@ -341,14 +350,17 @@ pub fn replace(
     };
     let mut todo = Vec::new();
     for m in integration::list_managed(dirs) {
-        let uses_old = m.exec_target.as_deref().is_some_and(|t| same_path(t, old));
-        if uses_old && m.source.is_none() && !row.iter().any(|r| r.path == m.path) {
+        let affected = m.exec_target.as_deref().is_some_and(|t| {
+            same_path(t, old) || (o.placement == Placement::Move && same_path(t, new))
+        });
+        if affected && m.source.is_none() && !row.iter().any(|r| r.path == m.path) {
             let e = retarget(integration::load(&m)?)?;
             todo.push((m, e));
         }
     }
     // the edited row last: until it is switched, the form can repeat the whole step
     for m in row {
+        integration::load(m)?; // still there and ours
         let e = NewEntry {
             kind: Kind::AppImage(target.clone()),
             ..entry.clone()
@@ -391,20 +403,26 @@ pub fn replace(
         deleted_file: None,
         kept: None,
     };
-    if o.old_file == OldFile::Keep || over_old || fs::symlink_metadata(old).is_err() {
+    // Compared only now: after the move the old path can lead to the new file, through a
+    // linked folder or on a drive that ignores upper and lower case.
+    let is_target = match (fs::metadata(old), fs::metadata(&r.appimage)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        (_, Err(_)) => true, // the new file cannot be seen: delete nothing
+        (Err(_), _) => false,
+    };
+    if o.old_file == OldFile::Keep || is_target || fs::symlink_metadata(old).is_err() {
         return Ok(r);
     }
     let done: Vec<PathBuf> = todo.into_iter().map(|(m, _)| m.path).collect();
     let used_by = old
         .file_name()
-        .and_then(|n| integration::mentions(dirs, &n.to_string_lossy(), &done));
+        .and_then(|n| integration::mentions(dirs, &n.to_string_lossy(), &done))
+        .or_else(|| link_to(dirs, appimage_dir, old));
     match (used_by, deletable(dirs, appimage_dir, old)) {
         (Some(by), _) => r.kept = Some(Kept::UsedBy(by)),
-        (None, None) => r.kept = Some(Kept::ByRule),
-        (None, Some(p)) => {
-            fs::remove_file(&p)?;
-            r.deleted_file = Some(p);
-        }
+        // everything is switched: a file that cannot be deleted is no failure
+        (None, Some(p)) if fs::remove_file(&p).is_ok() => r.deleted_file = Some(p),
+        (None, _) => r.kept = Some(Kept::ByRule),
     }
     Ok(r)
 }

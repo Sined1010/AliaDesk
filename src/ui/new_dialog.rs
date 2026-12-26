@@ -322,8 +322,12 @@ impl Draft {
         (r.quick, r.asking, r.choice) = (false, false, None);
         if let Some(kept) = kept {
             self.file = Some(kept.to_owned());
+            let overwrote =
+                r.probe.is_some_and(|p| p.over_old) && self.placement != Placement::InPlace;
             self.placement = Placement::InPlace;
-            if let Some(p) = &mut r.probe {
+            if overwrote {
+                self.replace = None; // the old file is gone: a normal save does the rest
+            } else if let Some(p) = &mut r.probe {
                 p.placing = Placing {
                     fixed: true,
                     default: Placement::InPlace,
@@ -1046,6 +1050,18 @@ mod tests {
         assert_eq!((old, new.as_path()), (OLD.into(), kept));
         assert_eq!(options.placement, Placement::InPlace);
         assert_eq!(options.old_file, OldFile::Keep);
+    }
+
+    /// The new file already took the place of the old one: only the launchers are left.
+    #[test]
+    fn after_an_unfinished_overwrite_the_form_saves_normally() {
+        let mut d = replacing("T");
+        d.set_probe(Path::new(NEW), probed(false, Placement::Move, true));
+        d.replace_failed(Some(Path::new(OLD)));
+        let Some(Plan::Update(_, e, _)) = d.plan() else {
+            panic!("expected a normal update");
+        };
+        assert_eq!(e.kind, Kind::AppImage(OLD.into()));
     }
 
     #[test]

@@ -150,14 +150,24 @@ pub fn list_managed(dirs: &XdgDirs) -> Vec<Managed> {
     out
 }
 
-/// The first launcher (app folders and desktop, foreign ones included) that names this file,
-/// `skip` aside. Compares the raw text without quoting, so one hit too many is possible.
+/// The first launcher (app folders, autostart and desktop, foreign ones included) that names
+/// this file, `skip` aside. Compares the raw text without quoting, so one hit too many is
+/// possible.
 pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
-    let plain = |s: &str| s.replace(['\\', '"', '%'], "");
+    let plain = |s: &str| s.replace("\\s", " ").replace(['\\', '"', '%'], "");
     let name = plain(file_name);
     let mut files = Vec::new();
-    for dir in dirs.app_dirs().iter().chain(&dirs.desktop) {
+    let autostart = dirs.home.join(".config/autostart");
+    for dir in dirs.app_dirs().iter().chain([&autostart]) {
         super::scanner::collect(dir, &mut files);
+    }
+    // top level only: the desktop can be the home folder
+    if let Some(rd) = dirs.desktop.as_ref().and_then(|d| fs::read_dir(d).ok()) {
+        files.extend(
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "desktop") && p.is_file()),
+        );
     }
     files.sort();
     files.into_iter().find(|p| {
