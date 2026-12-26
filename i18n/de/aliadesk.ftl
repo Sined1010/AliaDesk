@@ -34,6 +34,8 @@ error-unsafe-rename = Ein Programmpfad darf weder % noch = enthalten. Bitte Date
 error-not-appimage = Die Datei ist kein AppImage.
 error-invalid = Der Eintrag ist ungültig.
 error-invalid-detail = Der Eintrag ist ungültig: { $detail }
+error-same-file = Das ist dieselbe Datei.
+error-unfinished = Nicht alle Starter wurden umgestellt: { $reason }. Die neue Version liegt unter { $path }. Bitte noch einmal speichern.
 error-desktop-unavailable = Der Desktop-Ordner ist nicht verfügbar.
 error-io = Datei konnte nicht gelesen oder geschrieben werden: { $reason }
 new-button = + Neu / AppImage

@@ -55,7 +55,7 @@ pub fn scan(dirs: &XdgDirs, locales: &[String]) -> Vec<AppEntry> {
 }
 
 /// Recursive `*.desktop` walk; symlinked files are followed, symlinked dirs are not entered.
-fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+pub(super) fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();

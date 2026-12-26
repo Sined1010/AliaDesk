@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use aliadesk::core::appimage::*;
 use aliadesk::core::appimage_icon::preview;
+use aliadesk::core::entry::Kind;
 use aliadesk::core::error::CoreError;
 use aliadesk::core::fsops::Overwrite;
-use aliadesk::core::integration::{Location, list_managed};
+use aliadesk::core::integration::{Location, Managed, create, list_managed, load};
 use aliadesk::core::paths::XdgDirs;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -605,4 +606,276 @@ fn broken_embedded_image_keeps_default_icon() {
             .contains("Icon=application-x-executable\n")
     );
     assert!(!fx.dirs().data_home.join("aliadesk-icons").exists());
+}
+
+/// `Applications/App-1.2.AppImage` with menu and desktop entry, the new file in `dl/`.
+struct Upd {
+    f: Fx,
+    old: PathBuf,
+    new: PathBuf,
+}
+
+impl Upd {
+    fn new() -> Self {
+        Self::named("App-1.2.AppImage", "dl/App-1.3.AppImage")
+    }
+    fn named(old: &str, new: &str) -> Self {
+        let f = Fx::new();
+        let src = f.image(&format!("dl/old/{old}"));
+        let r = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move)).unwrap();
+        let new = f.image(new);
+        fs::write(&new, newer()).unwrap();
+        Self {
+            old: r.appimage,
+            new,
+            f,
+        }
+    }
+    fn row(&self) -> Vec<Managed> {
+        list_managed(&self.f.dirs())
+            .into_iter()
+            .filter(|m| m.name == "My App")
+            .collect()
+    }
+    fn run(&self, new: &Path, pl: Placement, old_file: OldFile) -> Result<Replaced, CoreError> {
+        self.run_with(new, pl, old_file, Overwrite::Never)
+    }
+    fn run_with(
+        &self,
+        new: &Path,
+        placement: Placement,
+        old_file: OldFile,
+        overwrite_appimage: Overwrite,
+    ) -> Result<Replaced, CoreError> {
+        let row = self.row();
+        let entry = load(&row[0]).unwrap();
+        replace(
+            &self.f.dirs(),
+            &self.f.ai_dir(),
+            &self.old,
+            new,
+            &row,
+            &entry,
+            &ReplaceOptions {
+                placement,
+                make_executable: true,
+                overwrite_appimage,
+                old_file,
+            },
+        )
+    }
+    fn targets(&self) -> Vec<PathBuf> {
+        list_managed(&self.f.dirs())
+            .into_iter()
+            .filter(|m| m.source.is_none())
+            .map(|m| m.exec_target.unwrap())
+            .collect()
+    }
+}
+
+fn newer() -> Vec<u8> {
+    let mut v = fake(2);
+    v.extend(b"newer");
+    v
+}
+
+#[test]
+fn replace_moves_new_file_and_switches_menu_and_desktop() {
+    let u = Upd::new();
+    let before = load(&u.row()[0]).unwrap();
+    let r = u.run(&u.new, Placement::Move, OldFile::Keep).unwrap();
+    let target = u.f.ai_dir().join("App-1.3.AppImage");
+    assert_eq!(r.appimage, target);
+    assert_eq!((r.deleted_file, r.kept), (None, None));
+    assert_eq!(u.targets(), [target.clone(), target.clone()]);
+    assert_eq!(fs::read(&target).unwrap(), newer());
+    assert_eq!(mode(&target) & 0o111, 0o111);
+    assert!(u.old.exists() && !u.new.exists());
+    let after = load(&u.row()[0]).unwrap();
+    assert_eq!(
+        (after.name, after.categories),
+        (before.name, before.categories)
+    );
+}
+
+#[test]
+fn replace_deletes_old_only_when_asked() {
+    let u = Upd::new();
+    let r = u.run(&u.new, Placement::Copy, OldFile::Delete).unwrap();
+    assert_eq!((r.deleted_file, r.kept), (Some(u.old.clone()), None));
+    assert!(!u.old.exists() && u.new.exists());
+}
+
+#[test]
+fn replace_switches_every_own_launcher_of_the_file() {
+    let u = Upd::new();
+    for (name, kind) in [
+        ("Second", Kind::AppImage(u.old.clone())),
+        ("As program", Kind::Executable(u.old.clone())),
+        ("As file", Kind::Open(u.old.clone())),
+    ] {
+        let mut e = load(&u.row()[0]).unwrap();
+        (e.name, e.kind) = (name.into(), kind);
+        create(&u.f.dirs(), &e, true, false).unwrap();
+    }
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!(u.targets(), vec![r.appimage.clone(); 5]);
+    assert!(!u.old.exists());
+    let all = list_managed(&u.f.dirs());
+    for (name, kind) in [
+        ("Second", Kind::AppImage(r.appimage.clone())),
+        ("As program", Kind::Executable(r.appimage.clone())),
+        ("As file", Kind::Open(r.appimage.clone())),
+    ] {
+        let m = all.iter().find(|m| m.name == name).unwrap();
+        assert_eq!(load(m).unwrap().kind, kind);
+    }
+}
+
+#[test]
+fn replace_keeps_old_file_while_a_foreign_launcher_uses_it() {
+    let u = Upd::new();
+    let x = u.f.p("home/.local/share/applications/x.desktop");
+    let text = format!(
+        "[Desktop Entry]\nType=Application\nName=X\nExec=\"{}\" --no-sandbox\n",
+        u.old.display()
+    );
+    fs::write(&x, &text).unwrap();
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!(
+        (r.deleted_file, r.kept),
+        (None, Some(Kept::UsedBy(x.clone())))
+    );
+    assert!(u.old.exists());
+    assert_eq!(fs::read_to_string(&x).unwrap(), text);
+}
+
+/// Rewriting such a copy would drop its translations and the note about its source.
+#[test]
+fn replace_never_rewrites_a_desktop_copy_of_another_app() {
+    let u = Upd::new();
+    let copy = u.f.p("home/Desktop/other.desktop");
+    let text = format!(
+        "[Desktop Entry]\nType=Application\nName=Other\nName[de]=Andere\nExec={}\n\
+         X-AliaDesk-Managed=true\nX-AliaDesk-Source=other.desktop\n",
+        u.old.display()
+    );
+    fs::write(&copy, &text).unwrap();
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!(r.kept, Some(Kept::UsedBy(copy.clone())));
+    assert!(u.old.exists());
+    assert_eq!(fs::read_to_string(&copy).unwrap(), text);
+}
+
+#[test]
+fn replace_same_name_in_another_folder_can_delete_the_old_file() {
+    let u = Upd::named("nvim.appimage", "home/tools/nvim.appimage");
+    let r = u.run(&u.new, Placement::InPlace, OldFile::Delete).unwrap();
+    assert_eq!(r.kept, None);
+    assert_eq!(u.targets(), [u.new.clone(), u.new.clone()]);
+    assert!(!u.old.exists() && u.new.exists());
+}
+
+#[test]
+fn replace_keeps_old_file_outside_the_folder() {
+    let f = Fx::new();
+    let old = f.image("dl/App-1.2.AppImage");
+    import(&f.dirs(), &f.ai_dir(), &old, &opts(Placement::InPlace)).unwrap();
+    let new = f.image("dl/App-1.3.AppImage");
+    let u = Upd { f, old, new };
+    let r = u.run(&u.new, Placement::InPlace, OldFile::Delete).unwrap();
+    assert_eq!((r.deleted_file, r.kept), (None, Some(Kept::ByRule)));
+    assert!(u.old.exists());
+}
+
+#[test]
+fn replace_refuses_the_same_file() {
+    let u = Upd::new();
+    let link = u.f.p("dl/Link-1.3.AppImage");
+    fs::hard_link(&u.old, &link).unwrap();
+    for new in [&u.old, &link] {
+        let e = u.run(new, Placement::Move, OldFile::Delete).unwrap_err();
+        assert!(matches!(e, CoreError::SameFile), "{e}");
+    }
+    assert!(u.old.exists() && link.exists());
+    assert_eq!(u.targets(), [u.old.clone(), u.old.clone()]);
+}
+
+#[test]
+fn replace_failure_deletes_nothing_and_can_be_repeated() {
+    let u = Upd::new();
+    let menu = u.f.p("home/.local/share/applications");
+    fs::set_permissions(&menu, fs::Permissions::from_mode(0o555)).unwrap();
+    let e = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap_err();
+    fs::set_permissions(&menu, fs::Permissions::from_mode(0o755)).unwrap();
+    let CoreError::Unfinished { kept, .. } = e else {
+        panic!("{e}");
+    };
+    assert_eq!(kept, u.f.ai_dir().join("App-1.3.AppImage"));
+    assert!(kept.exists() && u.old.exists());
+    let r = u.run(&kept, Placement::InPlace, OldFile::Delete).unwrap();
+    assert_eq!(u.targets(), [kept.clone(), kept]);
+    assert_eq!(r.deleted_file, Some(u.old.clone()));
+}
+
+#[test]
+fn replace_same_name_needs_confirmation() {
+    let u = Upd::named("App.AppImage", "dl/App.AppImage");
+    let e = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap_err();
+    assert!(matches!(e, CoreError::Exists(p) if p == u.old));
+    assert_eq!(fs::read(&u.old).unwrap(), fake(2));
+    let r = u
+        .run_with(
+            &u.new,
+            Placement::Move,
+            OldFile::Delete,
+            Overwrite::Confirmed,
+        )
+        .unwrap();
+    assert_eq!((r.deleted_file, r.kept), (None, None));
+    assert_eq!(fs::read(&u.old).unwrap(), newer(), "the new file stays");
+}
+
+#[test]
+fn replace_repairs_a_missing_old_file() {
+    let u = Upd::new();
+    fs::remove_file(&u.old).unwrap();
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!((r.deleted_file, r.kept), (None, None));
+    assert_eq!(u.targets(), [r.appimage.clone(), r.appimage]);
+}
+
+#[test]
+fn replace_rejects_text_before_touching_anything() {
+    let u = Upd::new();
+    fs::write(&u.new, "just text, long enough for a header").unwrap();
+    let e = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap_err();
+    assert!(matches!(e, CoreError::NotAppImage), "{e}");
+    assert!(u.new.exists() && u.old.exists());
+    assert_eq!(u.targets(), [u.old.clone(), u.old.clone()]);
+}
+
+#[test]
+fn placing_keeps_a_file_that_is_already_at_home() {
+    let u = Upd::new();
+    let at = |new: &Path, old: &Path| {
+        let p = placing(&u.f.ai_dir(), old, new);
+        (p.fixed, p.default)
+    };
+    let tool = u.f.image("home/tools/App-1.2.AppImage");
+    let beside = u.f.image("home/tools/App-1.3.AppImage");
+    let inside = u.f.image("home/Applications/App-1.3.AppImage");
+    assert_eq!(at(&u.new, &u.old), (false, Placement::Move));
+    assert_eq!(at(&inside, &u.old), (true, Placement::InPlace));
+    assert_eq!(at(&beside, &tool), (true, Placement::InPlace));
+    assert_eq!(at(&u.new, &tool), (false, Placement::InPlace));
+}
+
+#[test]
+fn remove_does_not_report_a_missing_file_as_kept() {
+    let u = Upd::new();
+    fs::remove_file(&u.old).unwrap();
+    let r = remove(&u.f.dirs(), &u.f.ai_dir(), &u.old, RemoveScope::Everything).unwrap();
+    assert_eq!((r.deleted_file, r.kept_file), (None, None));
+    assert!(u.targets().is_empty());
 }

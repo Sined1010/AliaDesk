@@ -150,6 +150,22 @@ pub fn list_managed(dirs: &XdgDirs) -> Vec<Managed> {
     out
 }
 
+/// The first launcher (app folders and desktop, foreign ones included) that names this file,
+/// `skip` aside. Compares the raw text without quoting, so one hit too many is possible.
+pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
+    let plain = |s: &str| s.replace(['\\', '"', '%'], "");
+    let name = plain(file_name);
+    let mut files = Vec::new();
+    for dir in dirs.app_dirs().iter().chain(&dirs.desktop) {
+        super::scanner::collect(dir, &mut files);
+    }
+    files.sort();
+    files.into_iter().find(|p| {
+        !skip.contains(p)
+            && fs::read(p).is_ok_and(|b| plain(&String::from_utf8_lossy(&b)).contains(&name))
+    })
+}
+
 /// Never replaces an existing file: a foreign file of the same name gives `Exists`.
 pub fn link_app(dirs: &XdgDirs, app: &AppEntry) -> Result<PathBuf> {
     let DesktopStatus::Ready(d) = desktop_status(dirs) else {

@@ -14,6 +14,11 @@ pub enum CoreError {
     NotAppImage,
     #[error("invalid value: {0}")]
     Invalid(String),
+    #[error("the same file")]
+    SameFile,
+    /// The new AppImage is in place, but not every launcher was switched to it.
+    #[error("{reason}; the new version was kept at {}", kept.display())]
+    Unfinished { kept: PathBuf, reason: String },
     #[error("desktop folder unavailable")]
     DesktopUnavailable,
     #[error(transparent)]

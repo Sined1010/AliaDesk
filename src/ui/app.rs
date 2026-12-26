@@ -1012,6 +1012,12 @@ fn error_text(e: &CoreError) -> String {
         CoreError::NotAppImage => fl!("error-not-appimage"),
         CoreError::Invalid(d) if d.is_empty() => fl!("error-invalid"),
         CoreError::Invalid(d) => fl!("error-invalid-detail", detail = d.as_str()),
+        CoreError::SameFile => fl!("error-same-file"),
+        CoreError::Unfinished { kept, reason } => fl!(
+            "error-unfinished",
+            path = kept.display().to_string(),
+            reason = reason.as_str()
+        ),
         CoreError::DesktopUnavailable => fl!("error-desktop-unavailable"),
         CoreError::Io(e) => fl!("error-io", reason = e.to_string()),
     }
