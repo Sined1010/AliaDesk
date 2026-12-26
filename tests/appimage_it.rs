@@ -1031,3 +1031,28 @@ fn replace_keeps_a_chosen_icon() {
     let m = all.iter().find(|m| m.name == "Second").unwrap();
     assert_eq!(load(m).unwrap().icon, Some(icon));
 }
+
+#[test]
+fn replace_keeps_the_kind_and_terminal_of_the_edited_launcher() {
+    let u = Upd::new();
+    let mut e = load(&u.row()[0]).unwrap();
+    (e.name, e.kind) = ("In terminal".into(), Kind::Executable(u.old.clone()));
+    e.terminal = true;
+    create(&u.f.dirs(), &e, true, false).unwrap();
+    let find = || {
+        let all = list_managed(&u.f.dirs());
+        all.into_iter().find(|m| m.name == "In terminal").unwrap()
+    };
+    let o = ReplaceOptions {
+        placement: Placement::Move,
+        make_executable: true,
+        overwrite_appimage: Overwrite::Never,
+        old_file: OldFile::Keep,
+    };
+    let entry = load(&find()).unwrap();
+    let dir = u.f.ai_dir();
+    let r = replace(&u.f.dirs(), &dir, &u.old, &u.new, &[find()], &entry, &o).unwrap();
+    let after = load(&find()).unwrap();
+    assert_eq!(after.kind, Kind::Executable(r.appimage));
+    assert!(after.terminal);
+}

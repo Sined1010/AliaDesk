@@ -190,57 +190,10 @@ impl cosmic::Application for AppModel {
         core: cosmic::Core,
         _flags: Self::Flags,
     ) -> (Self, Task<cosmic::Action<Self::Message>>) {
-        let config_handle = cosmic_config::Config::new(Self::APP_ID, Config::VERSION).ok();
-        let config = config_handle
-            .as_ref()
-            .map(|h| Config::get_entry(h).unwrap_or_else(|(_errors, c)| c))
-            .unwrap_or_default();
-        let current = Filter::from_key(&config.filter).unwrap_or_default();
-        let mut filters = segmented_button::SingleSelectModel::default();
-        for f in Filter::ALL {
-            let id = filters.insert().text(filter_label(f)).data(f).id();
-            if f == current {
-                filters.activate(id);
-            }
-        }
-        let mut app = AppModel {
+        Self::start(
             core,
-            config,
-            config_handle,
-            filters,
-            rows: Vec::new(),
-            visible: list::Visible::default(),
-            pending_toggle: None,
-            kept: HashSet::new(),
-            query: String::new(),
-            status: None,
-            busy: true,
-            dialog: None,
-            picking: None,
-            scan: None,
-            found: Vec::new(),
-            search_gen: 0,
-            only_notices: false,
-            system_downloads: paths::download_dir(&XdgDirs::from_env().home),
-            form_gen: 0,
-            dir_error: None,
-            dir_rejected: false,
-            type_labels: Type::ALL.into_iter().map(type_label).collect(),
-            category_labels: std::iter::once(fl!("category-none"))
-                .chain(CATEGORIES.into_iter().map(category_label))
-                .collect(),
-            toasts: Toasts::new(Message::CloseToast),
-            about: About::default()
-                .name(fl!("app-title"))
-                .icon(widget::icon::from_name(Self::APP_ID))
-                .version(env!("CARGO_PKG_VERSION"))
-                .comments(fl!("about-comments")),
-            about_open: false,
-        };
-        let title = app.update_title();
-        let check = app.check_dir();
-        let search = app.search_updates();
-        (app, Task::batch([title, load(), check, search]))
+            cosmic_config::Config::new(Self::APP_ID, Config::VERSION).ok(),
+        )
     }
 
     fn header_start(&self) -> Vec<Element<'_, Self::Message>> {
@@ -523,7 +476,7 @@ impl cosmic::Application for AppModel {
                         if r.quick {
                             return Task::none(); // no form to go back to
                         }
-                        r.choice = None;
+                        (r.asking, r.choice) = (false, None);
                     }
                     self.dialog = Some(Dialog::Form(d));
                     if yes && confirmed.is_some() {
@@ -687,11 +640,13 @@ impl cosmic::Application for AppModel {
                 if let Some(Dialog::Form(d)) = &mut self.dialog
                     && let Some(r) = &mut d.replace
                 {
-                    (r.asking, r.choice) = (false, Some(choice));
+                    r.choice = Some(choice);
                     return self.submit(None);
                 }
             }
             Message::ReplaceOld(_) => {}
+            // also for Esc
+            Message::CancelReplace | Message::CloseDialog if self.is_replacing() => {}
             Message::CancelReplace => match &mut self.dialog {
                 Some(Dialog::Form(d)) if d.replace.as_ref().is_some_and(|r| !r.quick) => {
                     d.replace_failed(None);
@@ -699,6 +654,11 @@ impl cosmic::Application for AppModel {
                 _ => return self.update(Message::CloseDialog),
             },
             Message::Replaced(generation, result) => {
+                if let Some(Dialog::Form(d)) = &mut self.dialog
+                    && let Some(r) = &mut d.replace
+                {
+                    r.running = false;
+                }
                 let note = match &result {
                     Ok(Replaced {
                         kept: Some(kept), ..
@@ -875,6 +835,65 @@ impl cosmic::Application for AppModel {
 }
 
 impl AppModel {
+    /// Without `config_handle` nothing is read from or written to the stored settings.
+    fn start(
+        core: cosmic::Core,
+        config_handle: Option<cosmic_config::Config>,
+    ) -> (Self, Task<cosmic::Action<Message>>) {
+        let config = config_handle
+            .as_ref()
+            .map(|h| Config::get_entry(h).unwrap_or_else(|(_errors, c)| c))
+            .unwrap_or_default();
+        let current = Filter::from_key(&config.filter).unwrap_or_default();
+        let mut filters = segmented_button::SingleSelectModel::default();
+        for f in Filter::ALL {
+            let id = filters.insert().text(filter_label(f)).data(f).id();
+            if f == current {
+                filters.activate(id);
+            }
+        }
+        let mut app = AppModel {
+            core,
+            config,
+            config_handle,
+            filters,
+            rows: Vec::new(),
+            visible: list::Visible::default(),
+            pending_toggle: None,
+            kept: HashSet::new(),
+            query: String::new(),
+            status: None,
+            busy: true,
+            dialog: None,
+            picking: None,
+            scan: None,
+            found: Vec::new(),
+            search_gen: 0,
+            only_notices: false,
+            system_downloads: paths::download_dir(&XdgDirs::from_env().home),
+            form_gen: 0,
+            dir_error: None,
+            dir_rejected: false,
+            type_labels: Type::ALL.into_iter().map(type_label).collect(),
+            category_labels: std::iter::once(fl!("category-none"))
+                .chain(CATEGORIES.into_iter().map(category_label))
+                .collect(),
+            toasts: Toasts::new(Message::CloseToast),
+            about: About::default()
+                .name(fl!("app-title"))
+                .icon(widget::icon::from_name(
+                    <Self as cosmic::Application>::APP_ID,
+                ))
+                .version(env!("CARGO_PKG_VERSION"))
+                .comments(fl!("about-comments")),
+            about_open: false,
+        };
+        let title = app.update_title();
+        let check = app.check_dir();
+        let search = app.search_updates();
+        (app, Task::batch([title, load(), check, search]))
+    }
+
     fn update_title(&mut self) -> Task<cosmic::Action<Message>> {
         match self.core.main_window_id() {
             Some(id) => self.set_window_title(fl!("app-title"), id),
@@ -1015,6 +1034,9 @@ impl AppModel {
             options,
         } = plan
         {
+            if let Some(r) = &mut d.replace {
+                r.running = true;
+            }
             return blocking(
                 move |dirs| {
                     let dir = appimage_dir(dir.as_deref(), &dirs.home);
@@ -1051,6 +1073,10 @@ impl AppModel {
             },
             move |r| Message::Saved(generation, r),
         )
+    }
+
+    fn is_replacing(&self) -> bool {
+        matches!(&self.dialog, Some(Dialog::Form(d)) if d.is_replacing())
     }
 
     fn probe_replace(&self) -> Task<cosmic::Action<Message>> {
@@ -1384,6 +1410,7 @@ fn escape_message(dialog: Option<&Dialog>, drawer_open: bool) -> Option<Message>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cosmic::Application;
 
     #[test]
     fn escape_cancels_the_innermost_layer() {
@@ -1398,7 +1425,20 @@ mod tests {
             esc(Some(&Dialog::Form(Box::new(draft))), false),
             "Some(ConfirmOverwrite(false))"
         );
-        let mut asking = Draft::edit(
+        let mut asking = new_version();
+        asking.replace.as_mut().unwrap().asking = true;
+        assert_eq!(
+            esc(Some(&Dialog::Form(Box::new(asking))), false),
+            "Some(CancelReplace)"
+        );
+        let manage = Dialog::Manage(Manage::Everything("/h/a.AppImage".into()));
+        assert_eq!(esc(Some(&manage), false), "Some(CloseDialog)");
+        assert_eq!(esc(None, true), "Some(ToggleSettings)");
+        assert_eq!(esc(None, false), "None");
+    }
+
+    fn new_version() -> Draft {
+        let mut d = Draft::edit(
             NewEntry {
                 kind: Kind::AppImage("/h/a-1.AppImage".into()),
                 name: "a".into(),
@@ -1410,16 +1450,84 @@ mod tests {
             },
             vec![],
         );
-        asking.set_path(PickTarget::NewVersion, "/h/a-2.AppImage".into());
-        asking.replace.as_mut().unwrap().asking = true;
-        assert_eq!(
-            esc(Some(&Dialog::Form(Box::new(asking))), false),
-            "Some(CancelReplace)"
-        );
-        let manage = Dialog::Manage(Manage::Everything("/h/a.AppImage".into()));
-        assert_eq!(esc(Some(&manage), false), "Some(CloseDialog)");
-        assert_eq!(esc(None, true), "Some(ToggleSettings)");
-        assert_eq!(esc(None, false), "None");
+        d.set_path(PickTarget::NewVersion, "/h/a-2.AppImage".into());
+        d
+    }
+
+    /// Messages only; the returned tasks are never run, so no file is touched.
+    fn idle_app(d: Draft) -> AppModel {
+        let mut app = AppModel::start(cosmic::Core::default(), None).0;
+        app.busy = false;
+        app.dialog = Some(Dialog::Form(Box::new(d)));
+        app
+    }
+
+    /// "Alte löschen" is running: closing the dialog would look like it was stopped.
+    #[test]
+    fn a_running_replacement_cannot_be_dismissed() {
+        let mut d = new_version();
+        d.replace.as_mut().unwrap().quick = true;
+        let mut app = idle_app(d);
+        let _ = app.update(Message::ReplaceProbed(
+            "/h/a-2.AppImage".into(),
+            ReplaceProbe {
+                placing: appimage::Placing {
+                    fixed: false,
+                    default: appimage::Placement::Move,
+                },
+                old_deletable: true,
+                over_old: false,
+            },
+        ));
+        assert!(!app.busy, "asks first");
+        let _ = app.update(Message::ReplaceOld(OldFile::Delete));
+        assert!(app.busy);
+        let _ = app.on_escape();
+        assert!(app.dialog.is_some(), "Esc");
+        for m in [Message::CancelReplace, Message::CloseDialog] {
+            let _ = app.update(m);
+            assert!(app.dialog.is_some());
+        }
+        let failed = Err(Arc::new(CoreError::NotAppImage));
+        let _ = app.update(Message::Replaced(app.form_gen, failed));
+        assert!(app.dialog.is_some(), "the error is shown in the form");
+        let _ = app.on_escape();
+        assert!(app.dialog.is_none());
+    }
+
+    #[test]
+    fn ctrl_n_and_a_dropped_file_never_replace_an_open_form() {
+        let mut d = Draft::new(Type::Program);
+        d.name = "typed".into();
+        let mut app = idle_app(d);
+        for m in [
+            Message::OpenNew,
+            Message::Dropped(b"file:///h/a.txt".to_vec()),
+            Message::DropChecked(Some(Kind::Open("/h/a.txt".into()))),
+        ] {
+            let _ = app.update(m);
+            let Some(Dialog::Form(d)) = &app.dialog else {
+                panic!("the form is gone");
+            };
+            assert_eq!(d.name, "typed");
+        }
+    }
+
+    #[test]
+    fn switching_the_search_off_drops_old_and_late_results() {
+        let mut app = idle_app(Draft::new(Type::Program));
+        let found = vec![Found {
+            old: "/h/a-1.AppImage".into(),
+            new: "/h/a-2.AppImage".into(),
+            version: Some("2".into()),
+        }];
+        let running = app.search_gen;
+        let _ = app.update(Message::UpdatesFound(running, found.clone()));
+        assert_eq!(app.found, found);
+        let _ = app.update(Message::SetUpdateSearch(false));
+        assert!(app.found.is_empty());
+        let _ = app.update(Message::UpdatesFound(running, found));
+        assert!(app.found.is_empty(), "a late result");
     }
 
     #[test]

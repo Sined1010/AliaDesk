@@ -72,10 +72,10 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 
 ## Neue Version einer AppImage
 
-Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner verschieben“ und mit Menü und Desktop importieren. Eine Kopie davon als `Foo-1.3.AppImage` nach `~/Downloads` legen.
+Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner verschieben“ und mit Menü und Desktop importieren. Eine Kopie davon als `Foo-1.3.AppImage` nach `~/Downloads` legen. Frisch abgelegte Dateien bietet AliaDesk erst nach zehn Sekunden an, danach neu einlesen.
 
 24. **Suche beim Start:** AliaDesk neu starten. Über der Liste steht „1 neue Version gefunden“. **„Anzeigen“** zeigt nur diese Zeile mit vollem Pfad, „Alle zeigen“ und jeder Filterwechsel wieder die ganze Liste.
-25. **Abbrechen:** „Aktualisieren“ klicken. Die Frage nennt alte und neue Datei. Mit „Abbrechen“ und beim zweiten Mal mit Esc schließen. Nichts hat sich geändert.
+25. **Abbrechen:** „Aktualisieren“ klicken. Die Frage nennt alte und neue Datei und sagt, dass die neue in den AppImage-Ordner verschoben wird. Mit „Abbrechen“ und beim zweiten Mal mit Esc schließen. Nichts hat sich geändert.
 26. **Alte behalten:** „Aktualisieren“ → „Alte behalten“. Beide Dateien liegen in `~/Applications`, der Hinweis ist weg, und die App startet aus Menü und Desktop.
 27. **Alte löschen über den Stift:** `Foo-1.4.AppImage` nach `~/Downloads` legen. Stift → **„Neue Version wählen …“** → Datei wählen, Namen ändern, Speichern. „Abbrechen“ führt zurück ins Formular, die Änderung ist noch da. Noch einmal speichern und „Alte löschen“ wählen. `Foo-1.3.AppImage` ist weg, `Foo-1.2.AppImage` noch da.
 28. **Alte wird noch benutzt:** Vor dem Löschen einen Verweis anlegen, etwa `ln -s ~/Applications/Foo-1.4.AppImage ~/.local/bin/foo-test`. Danach auf 1.5 aktualisieren und „Alte löschen“ wählen. Die Meldung nennt den Verweis, und die Datei bleibt. Den Verweis wieder entfernen.

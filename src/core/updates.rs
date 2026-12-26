@@ -9,7 +9,7 @@ use std::{
     fs,
     ops::Range,
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +104,9 @@ pub fn find(managed: &[Managed], dirs: &[PathBuf]) -> Vec<Found> {
         .collect()
 }
 
+/// A file changed less than this ago may still be downloading; the next search finds it.
+const SETTLED: Duration = Duration::from_secs(10);
+
 /// Version first, then the date of the last change.
 type Rank = (Option<Vec<u64>>, SystemTime);
 
@@ -125,6 +128,10 @@ fn newest(old: &Path, dirs: &[PathBuf], targets: &[&Path]) -> Option<Found> {
                 continue;
             };
             let changed = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            // a date in the future (wrong clock) counts as settled
+            if changed.elapsed().is_ok_and(|age| age < SETTLED) {
+                continue;
+            }
             let newer = match (&v, &version) {
                 (Some(v), Some(old)) => v > old,
                 // no version to compare: only a hint
@@ -157,7 +164,7 @@ fn newest(old: &Path, dirs: &[PathBuf], targets: &[&Path]) -> Option<Found> {
 mod tests {
     use super::*;
     use crate::core::integration::Location;
-    use std::{fs, os::unix::fs::symlink, time::Duration};
+    use std::{fs, os::unix::fs::symlink};
 
     #[test]
     fn versions_compare_as_numbers() {
@@ -212,7 +219,8 @@ mod tests {
             v.resize(size, 0);
             let p = self.p(rel);
             fs::write(&p, v).unwrap();
-            let t = SystemTime::now() - Duration::from_secs(age);
+            // a minute older than asked: files just written are skipped
+            let t = SystemTime::now() - Duration::from_secs(age + 60);
             fs::File::options()
                 .write(true)
                 .open(&p)
@@ -255,6 +263,23 @@ mod tests {
         // also when the old file is gone
         fs::remove_file(&old).unwrap();
         assert_eq!(f.find(&[&old]), [expected]);
+    }
+
+    /// `curl` and a running copy write under the final name.
+    #[test]
+    fn a_file_still_being_written_is_not_offered_yet() {
+        let f = Fx::new();
+        let old = f.image("apps/App-1.2.AppImage", 64, 0);
+        let new = f.image("dl/App-1.3.AppImage", 64, 0);
+        let touch = |t| {
+            let file = fs::File::options().write(true).open(&new).unwrap();
+            file.set_modified(t).unwrap();
+        };
+        touch(SystemTime::now());
+        assert_eq!(f.find(&[&old]), []);
+        // a wrong clock must not hide the file for good
+        touch(SystemTime::now() + Duration::from_secs(3600));
+        assert_eq!(f.find(&[&old]).len(), 1);
     }
 
     #[test]

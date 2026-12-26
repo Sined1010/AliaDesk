@@ -134,7 +134,7 @@ dependencies = [
 name = "aliadesk"
 version = "0.2.0"
 dependencies = [
- "cosmic-freedesktop-icons 0.4.0 (git+https://github.com/pop-os/freedesktop-icons?rev=ab4c57b8e416c6af9297cb04d101889896fd9a92)",
+ "cosmic-freedesktop-icons 0.4.0 (git+https://github.com/pop-os/freedesktop-icons?rev=a06777ce761ee553546df64c0f3ac09234c907e5)",
  "dirs",
  "freedesktop-desktop-entry",
  "i18n-embed",
@@ -982,7 +982,7 @@ dependencies = [
 [[package]]
 name = "cosmic-freedesktop-icons"
 version = "0.4.0"
-source = "git+https://github.com/pop-os/freedesktop-icons?rev=ab4c57b8e416c6af9297cb04d101889896fd9a92#ab4c57b8e416c6af9297cb04d101889896fd9a92"
+source = "git+https://github.com/pop-os/freedesktop-icons?rev=a06777ce761ee553546df64c0f3ac09234c907e5#a06777ce761ee553546df64c0f3ac09234c907e5"
 dependencies = [
  "bstr",
  "btoi",

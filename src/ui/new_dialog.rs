@@ -51,6 +51,8 @@ pub struct Replace {
     /// The question about the old file is open.
     pub asking: bool,
     pub choice: Option<OldFile>,
+    /// The files are being replaced: no cancelling any more.
+    pub running: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -240,7 +242,6 @@ impl Draft {
         }
     }
 
-    /// File and Folder set the target and refresh an untouched name suggestion.
     /// The form for a file dragged onto the window.
     pub fn dropped(k: Kind) -> Option<Self> {
         let (ty, path) = match k {
@@ -254,6 +255,7 @@ impl Draft {
         Some(d)
     }
 
+    /// File and Folder set the target and refresh an untouched name suggestion.
     pub fn set_path(&mut self, t: PickTarget, p: PathBuf) {
         match t {
             PickTarget::File | PickTarget::Folder => {
@@ -280,7 +282,14 @@ impl Draft {
                     probe: None,
                     asking: false,
                     choice: None,
+                    running: false,
                 });
+                if p == r.old {
+                    self.replace = None;
+                    self.file = Some(p);
+                    self.make_executable = false;
+                    return;
+                }
                 r.probe = None;
                 self.file = Some(p);
                 self.needs_exec = false;
@@ -316,10 +325,29 @@ impl Draft {
     /// The question about the old file is due. Not if the new file overwrites it anyway,
     /// which has a question of its own.
     pub fn needs_answer(&self) -> bool {
-        self.replace.as_ref().is_some_and(|r| {
-            let overwrites = r.probe.is_some_and(|p| p.over_old);
-            r.choice.is_none() && !(overwrites && self.placement != Placement::InPlace)
-        })
+        let open = self.replace.as_ref().is_some_and(|r| r.choice.is_none());
+        open && !self.overwrites_old()
+    }
+
+    fn overwrites_old(&self) -> bool {
+        let over = self
+            .replace
+            .as_ref()
+            .is_some_and(|r| r.probe.is_some_and(|p| p.over_old));
+        over && self.placement != Placement::InPlace
+    }
+
+    pub fn is_replacing(&self) -> bool {
+        self.replace.as_ref().is_some_and(|r| r.running)
+    }
+
+    /// The question offers to delete the old file.
+    pub fn can_delete_old(&self) -> bool {
+        let deletable = self
+            .replace
+            .as_ref()
+            .is_some_and(|r| r.probe.is_some_and(|p| p.old_deletable));
+        deletable && !self.overwrites_old()
     }
 
     /// The question is shown instead of the form.
@@ -330,14 +358,13 @@ impl Draft {
     /// Back to the form after an error. `kept`: the new file is already in its place, so
     /// the next try starts from there.
     pub fn replace_failed(&mut self, kept: Option<&Path>) {
+        let overwrote = self.overwrites_old();
         let Some(r) = &mut self.replace else {
             return;
         };
-        (r.quick, r.asking, r.choice) = (false, false, None);
+        (r.quick, r.asking, r.choice, r.running) = (false, false, None, false);
         if let Some(kept) = kept {
             self.file = Some(kept.to_owned());
-            let overwrote =
-                r.probe.is_some_and(|p| p.over_old) && self.placement != Placement::InPlace;
             self.placement = Placement::InPlace;
             if overwrote {
                 self.replace = None; // the old file is gone: a normal save does the rest
@@ -613,7 +640,10 @@ pub fn view<'a>(
         .primary_action(
             widget::button::suggested(fl!("save")).on_press_maybe(save.then_some(Message::Submit)),
         )
-        .secondary_action(widget::button::standard(fl!("cancel")).on_press(Message::CloseDialog))
+        .secondary_action(
+            widget::button::standard(fl!("cancel"))
+                .on_press_maybe((!d.is_replacing()).then_some(Message::CloseDialog)),
+        )
         .into()
 }
 
@@ -1031,9 +1061,9 @@ mod tests {
     fn no_question_about_the_old_file_if_it_is_overwritten() {
         let mut d = replacing("T");
         d.set_probe(Path::new(NEW), probed(false, Placement::Move, true));
-        assert!(!d.needs_answer());
+        assert!(!d.needs_answer() && !d.can_delete_old());
         d.update(Field::Placement(Placement::InPlace));
-        assert!(d.needs_answer());
+        assert!(d.needs_answer() && d.can_delete_old());
     }
 
     #[test]
@@ -1066,7 +1096,6 @@ mod tests {
         assert_eq!(options.old_file, OldFile::Keep);
     }
 
-    /// The new file already took the place of the old one: only the launchers are left.
     #[test]
     fn a_dropped_file_only_fills_in_the_form() {
         let of = |k: Kind| Draft::dropped(k).unwrap();
@@ -1081,6 +1110,15 @@ mod tests {
         assert!(Draft::dropped(Kind::Url("https://example.org".into())).is_none());
     }
 
+    #[test]
+    fn picking_the_old_file_again_takes_the_new_version_back() {
+        let mut d = replacing("T-1.2");
+        d.set_path(PickTarget::NewVersion, OLD.into());
+        assert_eq!(d.name, "T-1.2");
+        assert!(matches!(d.plan(), Some(Plan::Update(..))));
+    }
+
+    /// The new file already took the place of the old one: only the launchers are left.
     #[test]
     fn after_an_unfinished_overwrite_the_form_saves_normally() {
         let mut d = replacing("T");
@@ -1112,6 +1150,10 @@ mod tests {
             let _ = super::super::update_dialog::view(&d, false);
             d.set_probe(Path::new(NEW), probe);
             let _ = super::super::update_dialog::view(&d, false);
+            d.replace.as_mut().unwrap().quick = true;
+            let _ = super::super::update_dialog::view(&d, false);
+            d.replace.as_mut().unwrap().running = true;
+            let _ = super::super::update_dialog::view(&d, true);
             let _ = view(&d, &labels[..4], &labels, false);
         }
         let row = super::super::list::Row {

@@ -309,7 +309,7 @@ pub fn probe_replace(dirs: &XdgDirs, appimage_dir: &Path, old: &Path, new: &Path
 }
 
 /// Puts `new` in the place of `old` and points our launchers at it. `row` are the edited
-/// entries: they get `entry` (its `kind` is ignored), all others only the new target.
+/// entries: they get `entry` with the new target, all others only the new target.
 ///
 /// The old file goes last, and only if every launcher was switched. After a failure both
 /// files are there and the call can be repeated with the reported path.
@@ -361,11 +361,7 @@ pub fn replace(
     // the edited row last: until it is switched, the form can repeat the whole step
     for m in row {
         integration::load(m)?; // still there and ours
-        let e = NewEntry {
-            kind: Kind::AppImage(target.clone()),
-            ..entry.clone()
-        };
-        todo.push((m.clone(), retarget(e)?));
+        todo.push((m.clone(), retarget(entry.clone())?));
     }
 
     match o.placement {
