@@ -2,7 +2,9 @@
 //! The "+ Neu / AppImage" form: its state, the pure rules and its view. Also used for editing.
 
 use super::app::Message;
-use crate::core::appimage::{ImportOptions, Placement};
+use crate::core::appimage::{
+    ImportOptions, OldFile, Placement, Placing, ReplaceOptions, ReplaceProbe,
+};
 use crate::core::entry::{Kind, NewEntry};
 use crate::core::fsops::Overwrite;
 use crate::core::generator::CATEGORIES;
@@ -29,10 +31,25 @@ impl Type {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickTarget {
     File,
+    /// Editing an AppImage: the file that takes the place of the current one.
+    NewVersion,
     Folder,
     Workdir,
     Icon,
     AppImageDir,
+}
+
+/// Switching an AppImage to a new version; the draft's `file` is then the new one.
+#[derive(Debug, Clone)]
+pub struct Replace {
+    pub old: PathBuf,
+    /// Opened from the list: only the question is shown, there is no form behind it.
+    pub quick: bool,
+    /// `None` until the background probe finished.
+    pub probe: Option<ReplaceProbe>,
+    /// The question about the old file is open.
+    pub asking: bool,
+    pub choice: Option<OldFile>,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +58,7 @@ pub struct Draft {
     /// Editing: the files carried by the row. Type, target and placement are fixed then.
     pub edit: Option<Vec<Managed>>,
     pub file: Option<PathBuf>,
+    pub replace: Option<Replace>,
     pub url: String,
     pub name: String,
     /// Not editable, only kept when editing.
@@ -84,6 +102,13 @@ pub enum Field {
 pub enum Plan {
     /// Carried files, entry, chmod +x on the program first.
     Update(Vec<Managed>, NewEntry, bool),
+    Replace {
+        row: Vec<Managed>,
+        entry: NewEntry,
+        old: PathBuf,
+        new: PathBuf,
+        options: ReplaceOptions,
+    },
     Import(PathBuf, ImportOptions),
     /// Entry, desktop, menu, chmod +x on the program first.
     Create(NewEntry, bool, bool, bool),
@@ -118,6 +143,7 @@ impl Draft {
             ty,
             edit: None,
             file: None,
+            replace: None,
             url: String::new(),
             name: String::new(),
             comment: None,
@@ -171,7 +197,7 @@ impl Draft {
     pub fn exec_offered(&self) -> bool {
         self.needs_exec
             && match self.ty {
-                Type::AppImage => self.edit.is_none(),
+                Type::AppImage => self.edit.is_none() || self.replace.is_some(),
                 Type::Program => true,
                 Type::Open | Type::Url => false,
             }
@@ -227,6 +253,25 @@ impl Draft {
                 self.needs_exec = false;
                 self.make_executable = self.ty == Type::AppImage;
             }
+            PickTarget::NewVersion => {
+                let Some(old) = self.file.clone().filter(|_| self.edit.is_some()) else {
+                    return;
+                };
+                if self.name == name_from(&old, self.ty) {
+                    self.name = name_from(&p, self.ty);
+                }
+                let r = self.replace.get_or_insert(Replace {
+                    old,
+                    quick: false,
+                    probe: None,
+                    asking: false,
+                    choice: None,
+                });
+                r.probe = None;
+                self.file = Some(p);
+                self.needs_exec = false;
+                self.make_executable = true;
+            }
             PickTarget::Workdir => self.workdir = Some(p),
             // shortcut: a non-UTF-8 icon path is ignored; a .desktop value must be UTF-8 anyway
             PickTarget::Icon => {
@@ -234,6 +279,57 @@ impl Draft {
                 self.icon_warning = false;
             }
             PickTarget::AppImageDir => {}
+        }
+    }
+
+    /// Result of the background probe for `new`; `false` if another file was picked meanwhile.
+    pub fn set_probe(&mut self, new: &Path, probe: ReplaceProbe) -> bool {
+        let Some(r) = &mut self.replace else {
+            return false;
+        };
+        if self.file.as_deref() != Some(new) {
+            return false;
+        }
+        self.placement = match probe.placing {
+            // there is no choice of the place without the form: tidy up the download folder
+            p if r.quick && !p.fixed => Placement::Move,
+            p => p.default,
+        };
+        r.probe = Some(probe);
+        true
+    }
+
+    /// The question about the old file is due. Not if the new file overwrites it anyway,
+    /// which has a question of its own.
+    pub fn needs_answer(&self) -> bool {
+        self.replace.as_ref().is_some_and(|r| {
+            let overwrites = r.probe.is_some_and(|p| p.over_old);
+            r.choice.is_none() && !(overwrites && self.placement != Placement::InPlace)
+        })
+    }
+
+    /// The question is shown instead of the form.
+    pub fn shows_question(&self) -> bool {
+        self.replace.as_ref().is_some_and(|r| r.quick || r.asking)
+    }
+
+    /// Back to the form after an error. `kept`: the new file is already in its place, so
+    /// the next try starts from there.
+    pub fn replace_failed(&mut self, kept: Option<&Path>) {
+        let Some(r) = &mut self.replace else {
+            return;
+        };
+        (r.quick, r.asking, r.choice) = (false, false, None);
+        if let Some(kept) = kept {
+            self.file = Some(kept.to_owned());
+            self.placement = Placement::InPlace;
+            if let Some(p) = &mut r.probe {
+                p.placing = Placing {
+                    fixed: true,
+                    default: Placement::InPlace,
+                };
+                p.over_old = false;
+            }
         }
     }
 
@@ -277,6 +373,21 @@ impl Draft {
     pub fn plan(&self) -> Option<Plan> {
         let e = self.entry()?;
         let chmod = self.exec_offered() && self.make_executable;
+        if let (Some(ms), Some(r)) = (&self.edit, &self.replace) {
+            r.probe?; // the place of the new file is not known yet
+            return Some(Plan::Replace {
+                row: ms.clone(),
+                entry: e,
+                old: r.old.clone(),
+                new: self.file.clone()?,
+                options: ReplaceOptions {
+                    placement: self.placement,
+                    make_executable: self.make_executable,
+                    overwrite_appimage: Overwrite::Never,
+                    old_file: r.choice.unwrap_or(OldFile::Keep),
+                },
+            });
+        }
         if let Some(ms) = &self.edit {
             return Some(Plan::Update(ms.clone(), e, chmod));
         }
@@ -362,14 +473,19 @@ pub fn view<'a>(
         ),
         ty => {
             let mut buttons = widget::row::with_capacity(2).spacing(space.space_xxs);
-            // an AppImage entry keeps its file when edited
-            if new || ty != Type::AppImage {
-                buttons = buttons.push(pick(fl!("pick-file"), PickTarget::File));
-            }
+            // an AppImage entry only changes its file for a new version
+            buttons = buttons.push(if new || ty != Type::AppImage {
+                pick(fl!("pick-file"), PickTarget::File)
+            } else {
+                pick(fl!("pick-new-version"), PickTarget::NewVersion)
+            });
             if ty == Type::Open {
                 buttons = buttons.push(pick(fl!("pick-folder"), PickTarget::Folder));
             }
             col.push(widget::text::heading(fl!("target")))
+                .push_maybe(d.replace.as_ref().map(|r| {
+                    widget::text::body(fl!("replace-old", path = r.old.display().to_string()))
+                }))
                 .push(widget::text::body(path_text(
                     d.file.as_deref(),
                     fl!("no-file"),
@@ -399,7 +515,11 @@ pub fn view<'a>(
         })))
         .push_maybe(d.icon_warning.then(|| warning(fl!("icon-warning"))))
         .push(icon_buttons);
-    if new && d.ty == Type::AppImage {
+    let movable = d
+        .replace
+        .as_ref()
+        .is_some_and(|r| r.probe.is_some_and(|p| !p.placing.fixed));
+    if (new && d.ty == Type::AppImage) || movable {
         let radio = |label: String, p: Placement| {
             widget::radio(widget::text::body(label), p, Some(d.placement), |p| {
                 Message::Form(Field::Placement(p))
@@ -820,6 +940,114 @@ mod tests {
         assert_eq!(e.kind, Kind::AppImage("/h/Applications/T.AppImage".into()));
     }
 
+    const OLD: &str = "/h/Applications/T-1.2.AppImage";
+    const NEW: &str = "/h/Downloads/T-1.3.AppImage";
+
+    /// The edit form of an AppImage named after its file, with the new version picked.
+    fn replacing(name: &str) -> Draft {
+        let e = NewEntry {
+            kind: Kind::AppImage(OLD.into()),
+            name: name.into(),
+            comment: None,
+            icon: None,
+            categories: vec!["Game".into()],
+            terminal: false,
+            workdir: None,
+        };
+        let mut d = Draft::edit(e, vec![managed("/h/Desktop/t.desktop", Location::Desktop)]);
+        d.set_path(PickTarget::NewVersion, NEW.into());
+        d
+    }
+
+    fn probed(fixed: bool, default: Placement, over_old: bool) -> ReplaceProbe {
+        ReplaceProbe {
+            placing: Placing { fixed, default },
+            old_deletable: true,
+            over_old,
+        }
+    }
+
+    #[test]
+    fn new_version_keeps_a_typed_name_and_updates_a_suggested_one() {
+        assert_eq!(replacing("My tool").name, "My tool");
+        let mut d = replacing("T-1.2");
+        assert_eq!(d.name, "T-1.3");
+        // picking once more still replaces the first file
+        d.set_path(PickTarget::NewVersion, "/h/Downloads/T-1.4.AppImage".into());
+        assert_eq!(d.name, "T-1.4");
+        assert_eq!(d.replace.unwrap().old, Path::new(OLD));
+    }
+
+    #[test]
+    fn new_version_plan_replaces_instead_of_updating() {
+        let mut d = replacing("T");
+        assert!(d.plan().is_none(), "the place is not known yet");
+        let probe = probed(false, Placement::Move, false);
+        assert!(!d.set_probe(Path::new("/h/other"), probe), "stale");
+        assert!(d.set_probe(Path::new(NEW), probe));
+        assert!(d.needs_answer());
+        let Some(Plan::Replace {
+            entry,
+            old,
+            new,
+            options,
+            ..
+        }) = d.plan()
+        else {
+            panic!("expected a replacement");
+        };
+        assert_eq!((old, new), (OLD.into(), NEW.into()));
+        assert_eq!(entry.categories, ["Game"]);
+        assert_eq!(options.placement, Placement::Move);
+        assert_eq!(options.old_file, OldFile::Keep, "never deletes unasked");
+        d.replace.as_mut().unwrap().choice = Some(OldFile::Delete);
+        assert!(!d.needs_answer());
+        let Some(Plan::Replace { options, .. }) = d.plan() else {
+            panic!("expected a replacement");
+        };
+        assert_eq!(options.old_file, OldFile::Delete);
+    }
+
+    /// The new file would take the place of the old one: the overwrite question covers it.
+    #[test]
+    fn no_question_about_the_old_file_if_it_is_overwritten() {
+        let mut d = replacing("T");
+        d.set_probe(Path::new(NEW), probed(false, Placement::Move, true));
+        assert!(!d.needs_answer());
+        d.update(Field::Placement(Placement::InPlace));
+        assert!(d.needs_answer());
+    }
+
+    #[test]
+    fn from_the_list_a_download_is_moved_into_the_folder() {
+        let mut d = replacing("T");
+        d.replace.as_mut().unwrap().quick = true;
+        d.set_probe(Path::new(NEW), probed(false, Placement::InPlace, false));
+        assert_eq!(d.placement, Placement::Move);
+        d.set_probe(Path::new(NEW), probed(true, Placement::InPlace, false));
+        assert_eq!(d.placement, Placement::InPlace);
+    }
+
+    #[test]
+    fn after_an_unfinished_replace_the_form_points_to_the_kept_file() {
+        let mut d = replacing("T");
+        let r = d.replace.as_mut().unwrap();
+        (r.quick, r.choice) = (true, Some(OldFile::Delete));
+        d.set_probe(Path::new(NEW), probed(false, Placement::Move, false));
+        let kept = Path::new("/h/Applications/T-1.3.AppImage");
+        d.replace_failed(Some(kept));
+        assert!(!d.shows_question() && d.needs_answer());
+        let Some(Plan::Replace {
+            old, new, options, ..
+        }) = d.plan()
+        else {
+            panic!("expected a replacement");
+        };
+        assert_eq!((old, new.as_path()), (OLD.into(), kept));
+        assert_eq!(options.placement, Placement::InPlace);
+        assert_eq!(options.old_file, OldFile::Keep);
+    }
+
     #[test]
     fn every_dialog_view_builds() {
         let labels: Vec<String> = (0..14).map(|i| i.to_string()).collect();
@@ -832,6 +1060,15 @@ mod tests {
             let _ = view(&d, &labels[..4], &labels, false);
             d.edit = Some(vec![managed("/h/Desktop/a.desktop", Location::Desktop)]);
             let _ = view(&d, &labels[..4], &labels, true);
+        }
+        let mut d = replacing("T");
+        for deletable in [false, true] {
+            let mut probe = probed(false, Placement::Move, false);
+            probe.old_deletable = deletable;
+            let _ = super::super::update_dialog::view(&d, false);
+            d.set_probe(Path::new(NEW), probe);
+            let _ = super::super::update_dialog::view(&d, false);
+            let _ = view(&d, &labels[..4], &labels, false);
         }
         let row = super::super::list::Row {
             handle: Default::default(),

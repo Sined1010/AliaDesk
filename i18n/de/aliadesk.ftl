@@ -106,6 +106,17 @@ remove-everything-body =
     Alle AliaDesk-Einträge (App-Menü und Desktop), die auf diese Datei zeigen, werden gelöscht: { $path }
     Die Datei selbst wird nur gelöscht, wenn sie im AppImage-Ordner liegt. Sonst bleibt sie erhalten.
 kept-file = Datei wurde behalten: { $path }
+pick-new-version = Neue Version wählen …
+replace-title = „{ $name }“ aktualisieren?
+replace-old = Alte Datei: { $path }
+replace-new = Neue Datei: { $path }
+replace-unchecked = AliaDesk prüft nicht, woher die neue Datei stammt und ob sie startet.
+replace-question = Soll die alte Version danach gelöscht werden? Gelöscht wird endgültig.
+replace-keep = Alte behalten
+replace-delete = Alte löschen
+replace-confirm = Aktualisieren
+replace-kept = Die alte Datei wurde behalten.
+replace-kept-used = Die alte Datei wurde behalten, weil sie noch benutzt wird von: { $path }
 appimage-dir = AppImage-Ordner
 appimage-dir-default = ~/Applications (Standard)
 appimage-dir-refused = Dieser Ordner geht nicht als AppImage-Ordner. Bitte weder / noch den persönlichen Ordner noch einen Ordner darüber wählen.

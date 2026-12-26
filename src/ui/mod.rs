@@ -8,6 +8,7 @@ mod list;
 mod manage_dialog;
 mod new_dialog;
 mod settings;
+mod update_dialog;
 mod wheel;
 
 const SWITCH_TIME: std::time::Duration = std::time::Duration::from_millis(170);

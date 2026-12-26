@@ -280,6 +280,24 @@ pub fn placing(appimage_dir: &Path, old: &Path, new: &Path) -> Placing {
     }
 }
 
+/// What the UI must know before it asks about a replacement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplaceProbe {
+    pub placing: Placing,
+    pub old_deletable: bool,
+    /// Moved or copied, the new file would overwrite the old one.
+    pub over_old: bool,
+}
+
+pub fn probe_replace(dirs: &XdgDirs, appimage_dir: &Path, old: &Path, new: &Path) -> ReplaceProbe {
+    ReplaceProbe {
+        placing: placing(appimage_dir, old, new),
+        old_deletable: deletable(dirs, appimage_dir, old).is_some(),
+        over_old: planned_target(appimage_dir, new, Placement::Move)
+            .is_some_and(|t| same_path(&t, old)),
+    }
+}
+
 /// Puts `new` in the place of `old` and points our launchers at it. `row` are the edited
 /// entries: they get `entry` (its `kind` is ignored), all others only the new target.
 ///

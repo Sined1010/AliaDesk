@@ -5,7 +5,11 @@ use super::list::{self, Row};
 use super::manage_dialog::{self, Manage};
 use super::new_dialog::{self, Draft, Field, PickTarget, Plan, Type, overwrite_for};
 use super::settings::{self, appimage_dir, dir_allowed};
-use crate::core::appimage::{self, ImportOptions, RemoveScope, Removed};
+use super::update_dialog;
+use crate::core::appimage::{
+    self, ImportOptions, Kept, OldFile, RemoveScope, Removed, ReplaceOptions, ReplaceProbe,
+    Replaced,
+};
 use crate::core::entry::{Kind, NewEntry};
 use crate::core::error::{self, CoreError};
 use crate::core::filter::{self, Filter};
@@ -108,6 +112,12 @@ pub enum Message {
     Submit,
     /// Save of the form with this generation finished.
     Saved(u64, Result<(), Arc<CoreError>>),
+    /// Where the picked new version goes and whether the old one may be deleted.
+    ReplaceProbed(PathBuf, ReplaceProbe),
+    /// Answer to the question about the old file.
+    ReplaceOld(OldFile),
+    CancelReplace,
+    Replaced(u64, Result<Replaced, Arc<CoreError>>),
     /// Checked AppImage folder from the picker; `None` = refused.
     SetAppImageDir(Option<PathBuf>),
     /// "Standard wiederherstellen": forget the stored AppImage folder.
@@ -275,6 +285,7 @@ impl cosmic::Application for AppModel {
         Some(match self.dialog.as_ref()? {
             Dialog::Form(d) => match &d.overwrite {
                 Some(path) => overwrite_dialog(path),
+                None if d.shows_question() => update_dialog::view(d, self.busy),
                 None => new_dialog::view(d, &self.type_labels, &self.category_labels, self.busy),
             },
             Dialog::Manage(m) => manage_dialog::view(m, self.busy),
@@ -418,6 +429,12 @@ impl cosmic::Application for AppModel {
             Message::ConfirmOverwrite(yes) => match self.dialog.take() {
                 Some(Dialog::Form(mut d)) => {
                     let confirmed = d.overwrite.take();
+                    if !yes && let Some(r) = &mut d.replace {
+                        if r.quick {
+                            return Task::none(); // no form to go back to
+                        }
+                        r.choice = None;
+                    }
                     self.dialog = Some(Dialog::Form(d));
                     if yes && confirmed.is_some() {
                         return self.submit(confirmed);
@@ -477,7 +494,12 @@ impl cosmic::Application for AppModel {
                     );
                 } else if let Some(Dialog::Form(d)) = &mut self.dialog {
                     d.set_path(t, p);
-                    return probe(d);
+                    let probe = probe(d);
+                    return if t == PickTarget::NewVersion {
+                        Task::batch([probe, self.probe_replace()])
+                    } else {
+                        probe
+                    };
                 }
             }
             Message::SetAppImageDir(Some(p)) => {
@@ -514,6 +536,54 @@ impl cosmic::Application for AppModel {
                 return self.report(fl!("pick-failed"));
             }
             Message::Submit => return self.submit(None),
+            Message::ReplaceProbed(new, probe) => {
+                if let Some(Dialog::Form(d)) = &mut self.dialog
+                    && d.set_probe(&new, probe)
+                    && d.shows_question()
+                {
+                    return self.submit(None);
+                }
+            }
+            Message::ReplaceOld(choice) if !self.busy => {
+                if let Some(Dialog::Form(d)) = &mut self.dialog
+                    && let Some(r) = &mut d.replace
+                {
+                    (r.asking, r.choice) = (false, Some(choice));
+                    return self.submit(None);
+                }
+            }
+            Message::ReplaceOld(_) => {}
+            Message::CancelReplace => match &mut self.dialog {
+                Some(Dialog::Form(d)) if d.replace.as_ref().is_some_and(|r| !r.quick) => {
+                    d.replace_failed(None);
+                }
+                _ => return self.update(Message::CloseDialog),
+            },
+            Message::Replaced(generation, result) => {
+                let note = match &result {
+                    Ok(Replaced {
+                        kept: Some(kept), ..
+                    }) => self.toast(match kept {
+                        Kept::ByRule => fl!("replace-kept"),
+                        Kept::UsedBy(p) => {
+                            fl!("replace-kept-used", path = p.display().to_string())
+                        }
+                    }),
+                    _ => Task::none(),
+                };
+                if let Err(e) = &result
+                    && !matches!(**e, CoreError::Exists(_))
+                    && generation == self.form_gen
+                    && let Some(Dialog::Form(d)) = &mut self.dialog
+                {
+                    d.replace_failed(match &**e {
+                        CoreError::Unfinished { kept, .. } => Some(kept),
+                        _ => None,
+                    });
+                }
+                let saved = self.update(Message::Saved(generation, result.map(drop)));
+                return Task::batch([note, saved]);
+            }
             Message::Saved(generation, result) => {
                 // the form this save came from, if it is still open
                 let form = match &mut self.dialog {
@@ -720,9 +790,36 @@ impl AppModel {
             return Task::none();
         };
         d.error = None;
+        if d.needs_answer() {
+            if let Some(r) = &mut d.replace {
+                r.asking = true;
+            }
+            return Task::none();
+        }
         self.busy = true;
         let generation = self.form_gen;
         let dir = self.config.appimage_dir.clone();
+        if let Plan::Replace {
+            row,
+            entry,
+            old,
+            new,
+            options,
+        } = plan
+        {
+            return blocking(
+                move |dirs| {
+                    let dir = appimage_dir(dir.as_deref(), &dirs.home);
+                    let target = appimage::planned_target(&dir, &new, options.placement);
+                    let o = ReplaceOptions {
+                        overwrite_appimage: overwrite_for(confirmed.as_deref(), target.as_deref()),
+                        ..options
+                    };
+                    appimage::replace(dirs, &dir, &old, &new, &row, &entry, &o)
+                },
+                move |r| Message::Replaced(generation, r),
+            );
+        }
         blocking(
             move |dirs| match plan {
                 Plan::Update(ms, e, chmod) => {
@@ -738,12 +835,34 @@ impl AppModel {
                     };
                     appimage::import(dirs, &dir, &src, &o).map(drop)
                 }
+                Plan::Replace { .. } => unreachable!("handled above"),
                 Plan::Create(e, desktop, menu, chmod) => {
                     prepare(&e, chmod)?;
                     integration::create(dirs, &e, desktop, menu).map(drop)
                 }
             },
             move |r| Message::Saved(generation, r),
+        )
+    }
+
+    fn probe_replace(&self) -> Task<cosmic::Action<Message>> {
+        let Some(Dialog::Form(d)) = &self.dialog else {
+            return Task::none();
+        };
+        let (Some(r), Some(new)) = (&d.replace, d.file.clone()) else {
+            return Task::none();
+        };
+        let (old, file) = (r.old.clone(), new.clone());
+        let dir = self.config.appimage_dir.clone();
+        blocking(
+            move |d| {
+                let dir = appimage_dir(dir.as_deref(), &d.home);
+                Ok(appimage::probe_replace(d, &dir, &old, &file))
+            },
+            move |r| match r {
+                Ok(probe) => Message::ReplaceProbed(new, probe),
+                Err(_) => Message::CancelReplace,
+            },
         )
     }
 
@@ -1027,6 +1146,7 @@ fn error_text(e: &CoreError) -> String {
 fn escape_message(dialog: Option<&Dialog>, drawer_open: bool) -> Option<Message> {
     match dialog {
         Some(Dialog::Form(d)) if d.overwrite.is_some() => Some(Message::ConfirmOverwrite(false)),
+        Some(Dialog::Form(d)) if d.shows_question() => Some(Message::CancelReplace),
         Some(_) => Some(Message::CloseDialog),
         None if drawer_open => Some(Message::ToggleSettings),
         None => None,
@@ -1049,6 +1169,24 @@ mod tests {
         assert_eq!(
             esc(Some(&Dialog::Form(Box::new(draft))), false),
             "Some(ConfirmOverwrite(false))"
+        );
+        let mut asking = Draft::edit(
+            NewEntry {
+                kind: Kind::AppImage("/h/a-1.AppImage".into()),
+                name: "a".into(),
+                comment: None,
+                icon: None,
+                categories: vec![],
+                terminal: false,
+                workdir: None,
+            },
+            vec![],
+        );
+        asking.set_path(PickTarget::NewVersion, "/h/a-2.AppImage".into());
+        asking.replace.as_mut().unwrap().asking = true;
+        assert_eq!(
+            esc(Some(&Dialog::Form(Box::new(asking))), false),
+            "Some(CancelReplace)"
         );
         let manage = Dialog::Manage(Manage::Everything("/h/a.AppImage".into()));
         assert_eq!(esc(Some(&manage), false), "Some(CloseDialog)");
