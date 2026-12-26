@@ -332,9 +332,8 @@ impl Widget<Message, Theme, Renderer> for Bar<'_> {
         if let Some(i) = next
             && let Some(key) = self.0.iter().nth(i)
         {
-            if !self.0.is_active(key) {
-                shell.publish(Message::SetFilter(key));
-            }
+            // also for the active one: it leads back from the list of notices
+            shell.publish(Message::SetFilter(key));
             shell.capture_event();
         }
     }
@@ -530,6 +529,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The list may show only the rows with a notice; the active filter is the way back.
+    #[test]
+    fn a_click_on_the_active_filter_is_reported() {
+        let mut model = SingleSelectModel::default();
+        for f in Filter::ALL {
+            model.insert().text(f.key()).data(f);
+        }
+        model.activate_position(0);
+        let all = model.active();
+        let mut bar = Bar(&model);
+        let mut tree = Tree::new(&bar as &dyn Widget<Message, Theme, Renderer>);
+        let node = layout::Node::new(Size::new(700., 40.));
+        let renderer = super::super::list::tests::renderer();
+        let mut messages = Vec::new();
+        for event in [
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            bar.update(
+                &mut tree,
+                &Event::Mouse(event),
+                Layout::new(&node),
+                mouse::Cursor::Available(Point::new(20., 20.)),
+                &renderer,
+                &mut cosmic::iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &Rectangle::with_size(Size::new(700., 40.)),
+            );
+        }
+        assert!(matches!(messages[..], [Message::SetFilter(id)] if id == all));
     }
 
     #[test]

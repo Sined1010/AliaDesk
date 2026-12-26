@@ -386,7 +386,7 @@ fn view(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const MENU: &str = "/h/.local/share/applications";
@@ -436,7 +436,7 @@ mod tests {
         advanced::{layout, renderer::Headless, widget::Tree},
     };
 
-    fn renderer() -> cosmic::Renderer {
+    pub fn renderer() -> cosmic::Renderer {
         tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()

@@ -252,7 +252,11 @@ impl cosmic::Application for AppModel {
     }
 
     fn on_escape(&mut self) -> Task<cosmic::Action<Self::Message>> {
-        match escape_message(self.dialog.as_ref(), self.core.show_context()) {
+        match escape_message(
+            self.dialog.as_ref(),
+            self.core.show_context(),
+            self.only_notices,
+        ) {
             Some(m) => self.update(m),
             None => Task::none(),
         }
@@ -1413,14 +1417,19 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
     (n && modifiers == Modifiers::CTRL).then_some(Message::OpenNew)
 }
 
-/// What Esc does: the same as the cancel button of the open dialog, else close the drawer.
-fn escape_message(dialog: Option<&Dialog>, drawer_open: bool) -> Option<Message> {
+/// What Esc does: the same as the cancel button of the open dialog, else close the drawer,
+/// else go back from the notices to the whole list.
+fn escape_message(
+    dialog: Option<&Dialog>,
+    drawer_open: bool,
+    only_notices: bool,
+) -> Option<Message> {
     match dialog {
         Some(Dialog::Form(d)) if d.overwrite.is_some() => Some(Message::ConfirmOverwrite(false)),
         Some(Dialog::Form(d)) if d.shows_question() => Some(Message::CancelReplace),
         Some(_) => Some(Message::CloseDialog),
         None if drawer_open => Some(Message::ToggleSettings),
-        None => None,
+        None => only_notices.then_some(Message::ShowNotices(false)),
     }
 }
 
@@ -1432,7 +1441,7 @@ mod tests {
 
     #[test]
     fn escape_cancels_the_innermost_layer() {
-        let esc = |d: Option<&Dialog>, drawer| format!("{:?}", escape_message(d, drawer));
+        let esc = |d: Option<&Dialog>, drawer| format!("{:?}", escape_message(d, drawer, true));
         let mut draft = Draft::new(Type::AppImage);
         assert_eq!(
             esc(Some(&Dialog::Form(Box::new(draft.clone()))), true),
@@ -1452,7 +1461,8 @@ mod tests {
         let manage = Dialog::Manage(Manage::Everything("/h/a.AppImage".into()));
         assert_eq!(esc(Some(&manage), false), "Some(CloseDialog)");
         assert_eq!(esc(None, true), "Some(ToggleSettings)");
-        assert_eq!(esc(None, false), "None");
+        assert_eq!(esc(None, false), "Some(ShowNotices(false))");
+        assert!(escape_message(None, false, false).is_none());
     }
 
     fn new_version() -> Draft {
