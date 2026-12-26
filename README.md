@@ -5,7 +5,7 @@
 <h1 align="center">AliaDesk</h1>
 
 <p align="center">
-  A shortcut manager for the COSMIC desktop on Pop!_OS, written in Rust. It works offline and has no HTTP, TLS or DNS code.
+  A shortcut manager for the COSMIC desktop on Pop!_OS, written in Rust. It works completely offline and never connects to the internet.
 </p>
 
 <p align="center">
@@ -21,21 +21,20 @@
   <img src="docs/screenshot-light.png" alt="AliaDesk showing the app list with filter bar, search field and On desktop switches">
 </picture>
 
-AliaDesk lists the apps installed on your system and puts a shortcut for any of them on your desktop or into the app menu with one switch. It also creates launchers for AppImages, programs, scripts, files, folders and web links.
+AliaDesk lists the apps installed on your system. Each app has a switch that adds or removes its desktop shortcut. You can also create desktop launchers for AppImages, programs, scripts, files, folders and web links. AppImages, programs and scripts can go into the app menu as well.
 
 ## What it does
 
 - Lists system, Flatpak, Snap and AppImage apps and your own entries, with search and a filter for each source.
-- Adds or removes a desktop shortcut for an installed app with one switch.
 - Imports an AppImage: leaves it where it is, or moves or copies it into your AppImage folder, then adds a menu entry and a desktop shortcut. It uses the icon embedded in Type 2 AppImages.
 - Finds AppImages in your AppImage folder that have no launcher yet.
 - Creates launchers for a program or script (optionally in a terminal), a file or folder, or a web link.
 - Edits and removes only the entries it created. Removing an AppImage asks whether to delete the menu entry only or the file as well.
-- Follows the COSMIC theme and the system language. The interface is in English and German.
+- Follows the system language. The interface is in English and German.
 
 ## Follows your theme
 
-AliaDesk has no colors of its own. It uses the COSMIC theme from your settings: light or dark mode and your accent color.
+All colors in AliaDesk come from the COSMIC theme in your settings, including light or dark mode and your accent color.
 
 <p align="center">
   <img src="docs/themes.webp" width="900" alt="AliaDesk in four COSMIC themes, one after another: dark, light, dark with green accent, light with green accent">
@@ -97,7 +96,7 @@ sudo just install     # installs to /usr; for your user only: just prefix=$HOME/
 
 ## Kurz auf Deutsch
 
-AliaDesk zeigt die installierten Programme und legt mit einem Schalter eine Verknüpfung auf den Desktop oder ins App-Menü. Für AppImages, Programme, Dateien, Ordner und Web-Links legt es Starter an. Die App ist in Rust geschrieben, arbeitet offline, enthält keinen HTTP-, TLS- oder DNS-Code und startet selbst nie ein Programm. Die Oberfläche gibt es auf Deutsch und Englisch. Das Paket läuft auf 64-Bit-PCs mit Intel- oder AMD-Prozessor, egal welche Grafikkarte eingebaut ist (getestet bisher nur mit AMD-Grafik).
+AliaDesk zeigt die installierten Programme und legt mit einem Schalter eine Verknüpfung auf den Desktop. Für AppImages, Programme, Dateien, Ordner und Web-Links legt es Starter auf dem Desktop an, für AppImages und Programme auch im App-Menü. Die App ist in Rust geschrieben, arbeitet komplett offline, verbindet sich nie mit dem Internet und startet selbst nie ein Programm. Die Oberfläche gibt es auf Deutsch und Englisch. Das Paket läuft auf 64-Bit-PCs mit Intel- oder AMD-Prozessor, egal welche Grafikkarte eingebaut ist (getestet bisher nur mit AMD-Grafik).
 
 ## Security and contributing
 
