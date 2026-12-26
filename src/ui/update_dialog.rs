@@ -38,6 +38,8 @@ pub fn view(d: &Draft, busy: bool) -> Element<'_, Message> {
         body = body.push(widget::text::body(fl!("replace-running")));
     } else if deletable {
         body = body.push(widget::text::body(fl!("replace-question")));
+    } else if r.probe.is_some_and(|p| p.old_stays) {
+        body = body.push(widget::text::body(fl!("replace-stays")));
     }
     let dialog = widget::dialog()
         .title(fl!("replace-title", name = d.name.as_str()))

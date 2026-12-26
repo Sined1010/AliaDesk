@@ -295,14 +295,18 @@ fn link_to(dirs: &XdgDirs, appimage_dir: &Path, file: &Path) -> Option<PathBuf> 
 pub struct ReplaceProbe {
     pub placing: Placing,
     pub old_deletable: bool,
+    /// The old file is there, but the rules of `deletable` keep it.
+    pub old_stays: bool,
     /// Moved or copied, the new file would overwrite the old one.
     pub over_old: bool,
 }
 
 pub fn probe_replace(dirs: &XdgDirs, appimage_dir: &Path, old: &Path, new: &Path) -> ReplaceProbe {
+    let old_deletable = deletable(dirs, appimage_dir, old).is_some();
     ReplaceProbe {
         placing: placing(appimage_dir, old, new),
-        old_deletable: deletable(dirs, appimage_dir, old).is_some(),
+        old_deletable,
+        old_stays: !old_deletable && fs::symlink_metadata(old).is_ok(),
         over_old: planned_target(appimage_dir, new, Placement::Move)
             .is_some_and(|t| same_path(&t, old)),
     }

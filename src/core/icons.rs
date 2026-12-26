@@ -14,9 +14,10 @@ pub enum IconCheck {
 
 pub fn check_icon(value: &str) -> IconCheck {
     if !value.contains('/') {
-        return match freedesktop_icons::lookup(value).find() {
-            Some(_) => IconCheck::Theme(value.to_owned()),
-            None => IconCheck::Missing(PathBuf::from(value)),
+        // the cache makes every load after the first one fast; the icon may be gone since
+        return match freedesktop_icons::lookup(value).with_cache().find() {
+            Some(p) if p.exists() => IconCheck::Theme(value.to_owned()),
+            _ => IconCheck::Missing(PathBuf::from(value)),
         };
     }
     let p = Path::new(value);

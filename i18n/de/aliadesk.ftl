@@ -35,7 +35,7 @@ error-not-appimage = Die Datei ist kein AppImage.
 error-invalid = Der Eintrag ist ungültig.
 error-invalid-detail = Der Eintrag ist ungültig: { $detail }
 error-same-file = Das ist dieselbe Datei.
-error-unfinished = Nicht alle Starter wurden umgestellt: { $reason }. Die neue Version liegt unter { $path }. Bitte noch einmal speichern.
+error-unfinished = Nicht alle Verknüpfungen wurden umgestellt: { $reason }. Die neue Version liegt unter { $path }. Bitte noch einmal speichern.
 error-desktop-unavailable = Der Desktop-Ordner ist nicht verfügbar.
 error-io = Datei konnte nicht gelesen oder geschrieben werden: { $reason }
 new-button = + Neu / AppImage
@@ -57,7 +57,7 @@ pick-folder = Ordner wählen …
 pick-failed = Die Dateiauswahl ist nicht verfügbar.
 drop-one-only = Bitte genau eine Datei oder einen Ordner auf das Fenster ziehen.
 drop-not-local = Das ist keine Datei auf diesem Rechner, oder sie ist nicht erreichbar.
-drop-launcher = Das ist schon ein fertiger Starter. Bitte das Programm oder die Datei selbst ziehen.
+drop-launcher = Das ist schon eine fertige Verknüpfung. Bitte das Programm oder die Datei selbst ziehen.
 reset = Zurücksetzen
 url = Adresse
 url-placeholder = https://
@@ -118,6 +118,7 @@ replace-makes-executable = Sie bleibt an ihrem Ort und wird, falls nötig, ausf�
 replace-running = Wird aktualisiert …
 replace-unchecked = AliaDesk prüft nicht, woher die neue Datei stammt und ob sie startet.
 replace-question = Soll die alte Version danach gelöscht werden? Gelöscht wird endgültig.
+replace-stays = Die alte Datei bleibt liegen, denn AliaDesk löscht nur Dateien im AppImage-Ordner.
 replace-keep = Alte behalten
 replace-delete = Alte löschen
 replace-confirm = Aktualisieren
@@ -134,8 +135,8 @@ target-missing = Ziel nicht gefunden: { $path }
 app-not-installed = App nicht gefunden, vermutlich deinstalliert
 notices-problems =
     { $count ->
-        [one] 1 Starter findet sein Ziel nicht
-       *[other] { $count } Starter finden ihr Ziel nicht
+        [one] Bei 1 Verknüpfung fehlt das Ziel
+       *[other] Bei { $count } Verknüpfungen fehlt das Ziel
     }
 remove-missing-target = Das Ziel wurde nicht gefunden. Liegt es auf einem Laufwerk, das gerade nicht verbunden ist?
 remove-not-installed = Die App wurde nicht gefunden. Liegt sie auf einem Laufwerk, das gerade nicht verbunden ist?

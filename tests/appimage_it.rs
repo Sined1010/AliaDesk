@@ -1056,3 +1056,19 @@ fn replace_keeps_the_kind_and_terminal_of_the_edited_launcher() {
     assert_eq!(after.kind, Kind::Executable(r.appimage));
     assert!(after.terminal);
 }
+
+/// Without a "delete" button the question has to say why.
+#[test]
+fn probe_tells_when_an_existing_old_file_will_stay() {
+    let f = Fx::new();
+    let outside = f.image("dl/App-1.2.AppImage");
+    let inside = f.image("home/Applications/App-1.2.AppImage");
+    let new = f.image("dl/App-1.3.AppImage");
+    let at = |old: &Path| {
+        let p = probe_replace(&f.dirs(), &f.ai_dir(), old, &new);
+        (p.old_deletable, p.old_stays)
+    };
+    assert_eq!(at(&outside), (false, true));
+    assert_eq!(at(&inside), (true, false));
+    assert_eq!(at(&f.p("dl/gone.AppImage")), (false, false));
+}

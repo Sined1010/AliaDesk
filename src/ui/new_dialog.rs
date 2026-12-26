@@ -1011,6 +1011,7 @@ mod tests {
         ReplaceProbe {
             placing: Placing { fixed, default },
             old_deletable: true,
+            old_stays: false,
             over_old,
         }
     }
@@ -1147,6 +1148,7 @@ mod tests {
         for deletable in [false, true] {
             let mut probe = probed(false, Placement::Move, false);
             probe.old_deletable = deletable;
+            probe.old_stays = !deletable;
             let _ = super::super::update_dialog::view(&d, false);
             d.set_probe(Path::new(NEW), probe);
             let _ = super::super::update_dialog::view(&d, false);

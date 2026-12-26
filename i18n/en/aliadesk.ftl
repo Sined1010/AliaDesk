@@ -35,7 +35,7 @@ error-not-appimage = The file is not an AppImage.
 error-invalid = The entry is invalid.
 error-invalid-detail = The entry is invalid: { $detail }
 error-same-file = This is the same file.
-error-unfinished = Not all launchers were switched: { $reason }. The new version is at { $path }. Please save again.
+error-unfinished = Not all shortcuts were switched: { $reason }. The new version is at { $path }. Please save again.
 error-desktop-unavailable = The desktop folder is not available.
 error-io = The file could not be read or written: { $reason }
 new-button = + New / AppImage
@@ -57,7 +57,7 @@ pick-folder = Choose folder …
 pick-failed = The file chooser is not available.
 drop-one-only = Please drag exactly one file or folder onto the window.
 drop-not-local = This is not a file on this computer, or it cannot be reached.
-drop-launcher = This is already a launcher. Please drag the program or file itself.
+drop-launcher = This is already a shortcut. Please drag the program or file itself.
 reset = Reset
 url = Address
 url-placeholder = https://
@@ -118,6 +118,7 @@ replace-makes-executable = It stays where it is and is made executable if needed
 replace-running = Updating …
 replace-unchecked = AliaDesk does not check where the new file came from or whether it starts.
 replace-question = Delete the old version afterwards? This cannot be undone.
+replace-stays = The old file stays, because AliaDesk only deletes files in the AppImage folder.
 replace-keep = Keep old
 replace-delete = Delete old
 replace-confirm = Update
@@ -134,8 +135,8 @@ target-missing = Target not found: { $path }
 app-not-installed = App not found, probably uninstalled
 notices-problems =
     { $count ->
-        [one] 1 launcher cannot find its target
-       *[other] { $count } launchers cannot find their targets
+        [one] The target of 1 shortcut is missing
+       *[other] The targets of { $count } shortcuts are missing
     }
 remove-missing-target = The target was not found. Is it on a drive that is not connected right now?
 remove-not-installed = The app was not found. Is it on a drive that is not connected right now?

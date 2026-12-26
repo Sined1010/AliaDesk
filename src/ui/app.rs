@@ -1218,8 +1218,13 @@ fn load() -> Task<cosmic::Action<Message>> {
         |dirs| {
             let locales = freedesktop_desktop_entry::get_languages_from_env();
             let managed = integration::list_managed(dirs);
+            let apps = scanner::scan(dirs, &locales);
+            // fills the icon cache, `build` asks for each icon again
+            in_parallel(&apps, |a| {
+                icon_or_fallback(a.icon.as_deref());
+            });
             let rows = list::build(
-                scanner::scan(dirs, &locales),
+                apps,
                 &managed,
                 &scanner::installed_ids(dirs),
                 integration::target_missing,
@@ -1240,10 +1245,22 @@ fn load() -> Task<cosmic::Action<Message>> {
                     let _ = row.handle.set(widget::icon::from_raster_bytes(bytes));
                 }
             }
+            in_parallel(&rows, |r| {
+                r.icon_handle();
+            });
             Ok((rows, integration::desktop_status(dirs)))
         },
         Message::Loaded,
     )
+}
+
+/// Looking up an icon takes a millisecond or two, and there are a hundred of them.
+fn in_parallel<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
+    std::thread::scope(|s| {
+        for part in items.chunks(items.len().div_ceil(4).max(1)) {
+            s.spawn(|| part.iter().for_each(&work));
+        }
+    });
 }
 
 fn op(
@@ -1411,6 +1428,7 @@ fn escape_message(dialog: Option<&Dialog>, drawer_open: bool) -> Option<Message>
 mod tests {
     use super::*;
     use cosmic::Application;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn escape_cancels_the_innermost_layer() {
@@ -1476,6 +1494,7 @@ mod tests {
                     default: appimage::Placement::Move,
                 },
                 old_deletable: true,
+                old_stays: false,
                 over_old: false,
             },
         ));
@@ -1528,6 +1547,17 @@ mod tests {
         assert!(app.found.is_empty());
         let _ = app.update(Message::UpdatesFound(running, found));
         assert!(app.found.is_empty(), "a late result");
+    }
+
+    #[test]
+    fn in_parallel_visits_every_item_once() {
+        for count in [0, 1, 3, 4, 113] {
+            let hits: Vec<_> = (0..count).map(|_| AtomicUsize::new(0)).collect();
+            in_parallel(&hits, |h| {
+                h.fetch_add(1, Ordering::Relaxed);
+            });
+            assert!(hits.iter().all(|h| h.load(Ordering::Relaxed) == 1));
+        }
     }
 
     #[test]

@@ -42,6 +42,17 @@ impl Row {
         self.menu.as_ref().or(self.desktop.as_ref())
     }
 
+    /// Looked up on first use; `load` does that in the background.
+    pub(super) fn icon_handle(&self) -> &widget::icon::Handle {
+        self.handle.get_or_init(|| {
+            if self.icon.starts_with('/') {
+                widget::icon::from_path(self.icon.clone().into())
+            } else {
+                widget::icon::from_name(self.icon.as_str()).handle()
+            }
+        })
+    }
+
     pub fn has_notice(&self) -> bool {
         self.update.is_some() || self.problem.is_some()
     }
@@ -275,17 +286,7 @@ fn view(
     toggling: bool,
     compact: bool,
 ) -> Element<'_, Message> {
-    let icon = row
-        .handle
-        .get_or_init(|| {
-            if row.icon.starts_with('/') {
-                widget::icon::from_path(row.icon.clone().into())
-            } else {
-                widget::icon::from_name(row.icon.as_str()).handle()
-            }
-        })
-        .clone()
-        .refreshed();
+    let icon = row.icon_handle().clone().refreshed();
     let mut text = widget::column::with_capacity(4)
         .push(widget::text::body(&row.app.name).wrapping(Wrapping::WordOrGlyph));
     if let Some(c) = &row.app.comment {

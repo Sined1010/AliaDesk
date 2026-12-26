@@ -44,5 +44,5 @@ A newer version is recognized by its file name. AliaDesk does not check where th
 ```sh
 cargo tree -i reqwest                  # error: the package is not in the graph
 cargo deny check bans                  # bans ok
-strace -f -e trace=connect aliadesk    # only AF_UNIX, no AF_INET or AF_INET6
+strace -f --seccomp-bpf -e trace=connect aliadesk    # only AF_UNIX, no AF_INET or AF_INET6
 ```
