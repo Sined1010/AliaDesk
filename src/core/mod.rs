@@ -12,3 +12,4 @@ pub mod integration;
 pub mod paths;
 pub mod sanitize;
 pub mod scanner;
+pub mod updates;
