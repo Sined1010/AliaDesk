@@ -13,7 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sined1010/AliaDesk/releases/latest"><img src="docs/download.svg" width="280" alt="Download for Pop!_OS"></a>
+  <a href="https://github.com/Sined1010/AliaDesk/releases/latest"><img src="docs/download.svg" width="280" alt="Download for COSMIC"></a>
+</p>
+
+<p align="center">
+  For Pop!_OS 24.04. Should also install on Ubuntu 24.04 or newer and Debian 13. <a href="#where-it-runs">Other systems</a>
 </p>
 
 <picture>
@@ -72,14 +76,32 @@ AliaDesk uses [libcosmic](https://github.com/pop-os/libcosmic), the toolkit of t
 
 ## Install
 
-Download the `.deb` and `SHA256SUMS` from the [latest release](https://github.com/Sined1010/AliaDesk/releases/latest), then:
+Open a terminal and run this line. It downloads AliaDesk and installs it; `sudo` asks for your password.
+
+```sh
+curl -fLO https://github.com/Sined1010/AliaDesk/releases/download/v0.1.0/aliadesk_0.1.0-1_amd64.deb && sudo apt install ./aliadesk_0.1.0-1_amd64.deb
+```
+
+You can also download the `.deb` and `SHA256SUMS` from the [latest release](https://github.com/Sined1010/AliaDesk/releases/latest), check the file and install it yourself:
 
 ```sh
 sha256sum -c SHA256SUMS
 sudo apt install ./aliadesk_*.deb
 ```
 
-The package is for 64-bit PCs with an Intel or AMD processor (`amd64`); there is no ARM build yet. The graphics card does not matter. AliaDesk draws through wgpu, which supports NVIDIA, AMD and Intel graphics, and falls back to drawing on the CPU when the graphics card cannot be used. It has only been tested with AMD graphics so far.
+### Where it runs
+
+AliaDesk is made for the COSMIC desktop.
+
+| System | Does it work? |
+| --- | --- |
+| Pop!_OS 24.04 with COSMIC | Yes, tested with COSMIC 1.12 |
+| Ubuntu 24.04 or newer, Debian 13 | The package should install, but this is untested |
+| Pop!_OS 22.04, Ubuntu 22.04, Debian 12 | No, these systems are too old for the package |
+| Fedora, Arch, openSUSE, NixOS with COSMIC | There is no package. You can try to build it from source, which is untested |
+| GNOME, KDE and other desktops | Untested. Launchers that open in a terminal need the COSMIC terminal |
+
+The package is for 64-bit PCs with an Intel or AMD processor (`amd64`) and needs glibc 2.39 or newer; there is no ARM build yet. The graphics card does not matter. AliaDesk draws through wgpu, which supports NVIDIA, AMD and Intel graphics, and falls back to drawing on the CPU when the graphics card cannot be used. It has only been tested with AMD graphics so far.
 
 Desktop shortcuts only appear if COSMIC shows the content of the desktop folder. In COSMIC Files, open the desktop view options and switch on "Desktop folder content" under "Show on Desktop".
 
@@ -96,7 +118,7 @@ sudo just install     # installs to /usr; for your user only: just prefix=$HOME/
 
 ## Kurz auf Deutsch
 
-AliaDesk zeigt die installierten Programme und legt mit einem Schalter eine Verknüpfung auf den Desktop. Für AppImages, Programme, Dateien, Ordner und Web-Links legt es Starter auf dem Desktop an, für AppImages und Programme auch im App-Menü. Die App ist in Rust geschrieben, arbeitet komplett offline, verbindet sich nie mit dem Internet und startet selbst nie ein Programm. Die Oberfläche gibt es auf Deutsch und Englisch. Das Paket läuft auf 64-Bit-PCs mit Intel- oder AMD-Prozessor, egal welche Grafikkarte eingebaut ist (getestet bisher nur mit AMD-Grafik).
+AliaDesk zeigt die installierten Programme und legt mit einem Schalter eine Verknüpfung auf den Desktop. Für AppImages, Programme, Dateien, Ordner und Web-Links legt es Starter auf dem Desktop an, für AppImages und Programme auch im App-Menü. Die App ist in Rust geschrieben, arbeitet komplett offline, verbindet sich nie mit dem Internet und startet selbst nie ein Programm. Die Oberfläche gibt es auf Deutsch und Englisch. Das Paket läuft auf 64-Bit-PCs mit Intel- oder AMD-Prozessor, egal welche Grafikkarte eingebaut ist (getestet bisher nur mit AMD-Grafik). Getestet ist AliaDesk bisher nur auf Pop!_OS 24.04 mit COSMIC 1.12. Der Befehl zum Installieren steht oben unter [Install](#install).
 
 ## Security and contributing
 
