@@ -241,6 +241,19 @@ impl Draft {
     }
 
     /// File and Folder set the target and refresh an untouched name suggestion.
+    /// The form for a file dragged onto the window.
+    pub fn dropped(k: Kind) -> Option<Self> {
+        let (ty, path) = match k {
+            Kind::AppImage(p) => (Type::AppImage, p),
+            Kind::Executable(p) => (Type::Program, p),
+            Kind::Open(p) => (Type::Open, p),
+            Kind::Url(_) => return None,
+        };
+        let mut d = Self::new(ty);
+        d.set_path(PickTarget::File, path);
+        Some(d)
+    }
+
     pub fn set_path(&mut self, t: PickTarget, p: PathBuf) {
         match t {
             PickTarget::File | PickTarget::Folder => {
@@ -1054,6 +1067,20 @@ mod tests {
     }
 
     /// The new file already took the place of the old one: only the launchers are left.
+    #[test]
+    fn a_dropped_file_only_fills_in_the_form() {
+        let of = |k: Kind| Draft::dropped(k).unwrap();
+        let d = of(Kind::AppImage("/h/Krita-5.2.AppImage".into()));
+        assert_eq!((d.ty, d.name.as_str()), (Type::AppImage, "Krita-5.2"));
+        assert!(
+            matches!(d.plan(), Some(Plan::Import(p, _)) if p == Path::new("/h/Krita-5.2.AppImage"))
+        );
+        assert_eq!(of(Kind::Executable("/h/run.sh".into())).ty, Type::Program);
+        let d = of(Kind::Open("/h/Docs".into()));
+        assert_eq!((d.ty, d.name.as_str()), (Type::Open, "Docs"));
+        assert!(Draft::dropped(Kind::Url("https://example.org".into())).is_none());
+    }
+
     #[test]
     fn after_an_unfinished_overwrite_the_form_saves_normally() {
         let mut d = replacing("T");

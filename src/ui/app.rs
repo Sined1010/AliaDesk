@@ -10,6 +10,7 @@ use crate::core::appimage::{
     self, ImportOptions, Kept, OldFile, RemoveScope, Removed, ReplaceOptions, ReplaceProbe,
     Replaced,
 };
+use crate::core::dropped::{self, Refused};
 use crate::core::entry::{Kind, NewEntry};
 use crate::core::error::{self, CoreError};
 use crate::core::filter::{self, Filter};
@@ -24,7 +25,9 @@ use crate::fl;
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::dialog::file_chooser::{self, FileFilter};
 use cosmic::iced::{
-    Event, Length, Subscription, event,
+    Event, Length, Subscription,
+    clipboard::dnd::DndAction,
+    event,
     keyboard::{self, Key, Modifiers},
 };
 use cosmic::prelude::*;
@@ -114,6 +117,10 @@ pub enum Message {
     UpdateConfig(Config),
     CloseToast(ToastId),
     OpenNew,
+    /// Something was dropped on the window: a `text/uri-list`.
+    Dropped(Vec<u8>),
+    /// What the dropped file is; `None`: it is not there.
+    DropChecked(Option<Kind>),
     /// Edit the own row with this app id.
     Edit(String),
     /// The entry to edit is read; the path is a new version to switch to.
@@ -403,6 +410,12 @@ impl cosmic::Application for AppModel {
             .push(list)
             .spacing(space.space_s)
             .padding(space.space_s);
+        // Copy only: with Move the file manager could delete the file afterwards.
+        let content = widget::dnd_destination(content, vec!["text/uri-list".into()])
+            .id(widget::Id::new("drop"))
+            .action(DndAction::Copy)
+            .preferred_action(DndAction::Copy)
+            .on_finish(|_, data, _, _, _| Message::Dropped(data));
         widget::toaster(&self.toasts, content)
     }
 
@@ -524,6 +537,24 @@ impl cosmic::Application for AppModel {
             // Ctrl+N also arrives while a dialog is open
             Message::OpenNew if !self.busy && self.dialog.is_none() => {
                 return self.open_form(Draft::new(Type::AppImage));
+            }
+            // like Ctrl+N: an open dialog is never replaced
+            Message::Dropped(data) if !self.busy && self.dialog.is_none() => {
+                return match dropped::path(&data) {
+                    Ok(p) => blocking(
+                        move |_| Ok(dropped::kind(&p)),
+                        |r| Message::DropChecked(r.ok().flatten()),
+                    ),
+                    Err(Refused::NotOne) => self.toast(fl!("drop-one-only")),
+                    Err(Refused::NotLocal) => self.toast(fl!("drop-not-local")),
+                    Err(Refused::Launcher) => self.toast(fl!("drop-launcher")),
+                };
+            }
+            Message::DropChecked(kind) if !self.busy && self.dialog.is_none() => {
+                return match kind.and_then(Draft::dropped) {
+                    Some(d) => self.open_form(d),
+                    None => self.toast(fl!("drop-not-local")),
+                };
             }
             Message::Edit(id) if !self.busy => {
                 let Some(row) = self.row(&id).filter(Row::can_edit) else {
@@ -832,6 +863,8 @@ impl cosmic::Application for AppModel {
             }
             // blocked while a file operation runs
             Message::OpenNew
+            | Message::Dropped(_)
+            | Message::DropChecked(_)
             | Message::Edit(_)
             | Message::UpdateRow(_)
             | Message::OpenManage(_)

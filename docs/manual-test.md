@@ -88,4 +88,10 @@ Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner 
 32. **App deinstalliert:** Eine entbehrliche App auf den Desktop legen, sie deinstallieren und neu einlesen. Die Zeile bleibt mit „App nicht gefunden, vermutlich deinstalliert“, hat einen Mülleimer und keinen Stift.
 33. **Strg+N** öffnet das Formular für eine neue Verknüpfung, auch wenn das Suchfeld aktiv ist. Bei offenem, halb ausgefülltem Formular ändert Strg+N nichts.
 
+34. **Datei aufs Fenster ziehen**, jeweils aus COSMIC Dateien:
+    - Eine AppImage, ein ausführbares Skript, eine PDF mit Leerzeichen und Umlaut im Namen und ein Ordner: Das Formular öffnet sich mit passender Art, Pfad und Namen. „Abbrechen“ legt nichts an, und die gezogene Datei bleibt, wo sie ist.
+    - Zwei Dateien auf einmal und eine `.desktop`-Datei: nur ein Hinweis.
+    - Bei offenem Formular ziehen: Das Formular bleibt unverändert.
+    - Danach scrollen, filtern und einen Schalter betätigen. Alles reagiert wie vorher.
+
 **Am Ende** alle Testeinträge mit AliaDesk entfernen und prüfen, dass in `~/Schreibtisch` und `~/.local/share/applications` keine `aliadesk-*`-Dateien übrig sind.

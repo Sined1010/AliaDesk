@@ -36,6 +36,7 @@ AliaDesk lists the apps installed on your system. Each app has a switch that add
 - Switches an AppImage to a new version in every launcher it made, and asks each time whether to keep or delete the old file.
 - Marks launchers whose target is missing and desktop shortcuts of apps that are no longer installed.
 - Creates launchers for a program or script (optionally in a terminal), a file or folder, or a web link.
+- Opens the filled-in form when you drag a file or folder onto the window. Nothing is created until you save.
 - Edits and removes only the entries it created. Removing an AppImage asks whether to delete the menu entry only or the file as well.
 - Follows the system language. The interface is in English and German.
 
@@ -74,7 +75,7 @@ AliaDesk uses [libcosmic](https://github.com/pop-os/libcosmic), the toolkit of t
 - AliaDesk's own code forbids `unsafe` (`#![forbid(unsafe_code)]`). Dependencies such as libcosmic are not covered by this.
 - The Rust toolchain is pinned in `rust-toolchain.toml` (1.101.0, edition 2024). Every direct dependency has an exact version, and all builds use `--locked`.
 - `squashfs_reader` is a local copy in `vendor/` with one added line: version 0.1.1 panicked on symlinks, so icons of real AppImages were never found. Reported upstream as [Macdu/squashfs_reader#1](https://github.com/Macdu/squashfs_reader/issues/1).
-- CI runs `cargo fmt`, `cargo clippy -D warnings`, 209 tests and `cargo deny` (licenses, banned crates, sources, security advisories). GitHub Actions are pinned to commit hashes.
+- CI runs `cargo fmt`, `cargo clippy -D warnings`, 212 tests and `cargo deny` (licenses, banned crates, sources, security advisories). GitHub Actions are pinned to commit hashes.
 - Files are written through a temporary file and a link or rename, so a shortcut is never half written. Existing files are only overwritten after you confirm.
 
 ## Install

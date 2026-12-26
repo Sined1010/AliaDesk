@@ -13,7 +13,8 @@ AliaDesk works offline. It reads and writes local files and talks to other progr
 Local Unix sockets only:
 
 - the D-Bus session bus, for the XDG file chooser portal, `cosmic-settings-daemon`, and the name `io.github.sined1010.AliaDesk`, so a second start is handed to the running window instead of opening another;
-- the accessibility bus.
+- the accessibility bus;
+- the display server, which also passes on the path of a file you drag onto the window. AliaDesk then reads the first 16 bytes to see what kind of file it is.
 
 These are connections between programs on your computer, not network traffic.
 
