@@ -41,7 +41,7 @@ maintainer = "Sined1010 <343844815+Sined1010@users.noreply.github.com>"
 section = "utils"
 priority = "optional"
 depends = "$auto"
-extended-description = "Offline shortcut manager for the COSMIC desktop. Lists installed apps, puts shortcuts on the desktop or in the app menu and creates launchers for AppImages. No network code."
+extended-description = "Offline shortcut manager for the COSMIC desktop. Lists installed apps, puts shortcuts on the desktop, creates launchers for AppImages on the desktop and in the app menu, and switches them to newer versions found on your computer. Never connects to the internet."
 assets = [
     ["target/release/aliadesk", "usr/bin/aliadesk", "755"],
     ["resources/io.github.sined1010.AliaDesk.desktop", "usr/share/applications/io.github.sined1010.AliaDesk.desktop", "644"],

@@ -24,7 +24,7 @@ These are connections between programs on your computer, not network traffic.
 - `.desktop` files, only where you ask for them: your desktop folder and `~/.local/share/applications`.
 - Icons of Type 2 AppImages: AliaDesk can save the embedded PNG in `$XDG_DATA_HOME/aliadesk-icons` (normally `~/.local/share/aliadesk-icons`). Several shortcuts can share one file. It is deleted when the last shortcut using it is removed. For older shortcuts with the default icon, AliaDesk shows a preview from memory and leaves their files unchanged.
 - AppImage files, in the AppImage folder you chose. Nothing else goes into that folder.
-  - They are copied or moved there and made executable only if you choose that. If you update an AppImage from the list, a new version outside the AppImage folder is moved there and made executable; the question tells you before anything happens. Copies and moves drop setuid/setgid and the write permission for group and others.
+  - They are copied or moved there and made executable only if you choose that. If you update an AppImage from the list, the new version is moved there and made executable, unless it already lies in that folder or beside the old file. The question says which of the two will happen. Copies and moves drop setuid/setgid and the write permission for group and others.
   - "Move" deletes the original after copying. If the original cannot be deleted, for example on a read-only stick, the move stops with an error and nothing in the AppImage folder is replaced.
   - A file owned by another account is always copied, never moved as it is.
   - If creating the shortcuts fails after a move, the AppImage is moved back, or kept in the AppImage folder and the error message says where. It is never deleted.
