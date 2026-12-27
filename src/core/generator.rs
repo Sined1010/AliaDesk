@@ -2,9 +2,10 @@
 //! Turns user choices into .desktop text. Every Exec goes through `build_exec` + `escape_value`.
 use super::entry::{APPIMAGE_KEY, Kind, MANAGED_KEY, NewEntry, SOURCE_KEY};
 use super::error::{CoreError, Result};
-use super::escape::{build_exec, escape_value};
+use super::escape::{build_exec, escape_value, quote_arg};
 use super::icons::icon_or_fallback;
 use super::sanitize::{sanitize_file_name, validate_url};
+use freedesktop_desktop_entry::DesktopEntry;
 use std::path::Path;
 
 pub const TERMINAL_WRAP: &[&str] = &["cosmic-term", "-e"];
@@ -113,12 +114,129 @@ pub fn render_copy(original: &str, source_id: &str) -> Result<String> {
     Ok(out)
 }
 
+/// The fields we always write anew. `Terminal` becomes a part of `Exec`.
+const OWN_KEYS: [&str; 9] = [
+    "Type",
+    "Version",
+    "Name",
+    "Comment",
+    "Exec",
+    "Path",
+    "Icon",
+    "Categories",
+    "Terminal",
+];
+
+/// `rendered` plus all lines and groups of `old` that are not ours. Translations stay while
+/// their field keeps its value. `moved`: the started file, before and after.
+pub fn merge(rendered: &str, old: &str, moved: Option<(&Path, &Path)>) -> Result<String> {
+    let parse = |text: &str| {
+        DesktopEntry::from_str("x.desktop", text, None::<&[&str]>)
+            .map_err(|e| CoreError::Invalid(e.to_string()))
+    };
+    let (now, then) = (parse(rendered)?, parse(old)?);
+    let foreign = |line: &str| {
+        if line.trim_start().starts_with('#') {
+            return true;
+        }
+        let key = line.split('=').next().unwrap_or_default().trim();
+        let base = key.split('[').next().unwrap_or_default().trim_end();
+        if key != base && ["Name", "Comment", "Icon"].contains(&base) {
+            let value = now.desktop_entry(base);
+            return value.is_some() && value == then.desktop_entry(base);
+        }
+        !base.starts_with("X-AliaDesk-") && !OWN_KEYS.contains(&base)
+    };
+
+    let (mut head, mut kept, mut blank, mut groups) = <(String, String, String, String)>::default();
+    let mut in_entry = None; // `None` before the first group
+    for line in old.split_inclusive('\n') {
+        if line.trim_end().starts_with('[') {
+            in_entry = Some(line.trim_end() == "[Desktop Entry]");
+            if in_entry == Some(true) {
+                continue;
+            }
+        }
+        let part = match in_entry {
+            None => &mut head,
+            Some(false) => &mut groups,
+            Some(true) if line.trim().is_empty() => &mut blank,
+            Some(true) if foreign(line) => {
+                kept += &std::mem::take(&mut blank);
+                &mut kept
+            }
+            Some(true) => continue,
+        };
+        *part += line;
+        if !line.ends_with('\n') {
+            part.push('\n');
+        }
+    }
+    if let Some((from, to)) = moved {
+        for part in [&mut head, &mut kept, &mut groups] {
+            *part = follow(part, from, to);
+        }
+    }
+
+    // Our markers go last: the parser rejects a group whose last key follows its translation.
+    let markers = rendered
+        .find("\nX-AliaDesk-")
+        .map_or(rendered.len(), |i| i + 1);
+    let (fields, markers) = rendered.split_at(markers);
+    let out = [&head, fields, &kept, markers, &blank, &groups].concat();
+    // a file we could not read again would vanish from the list
+    if parse(&out)?.desktop_entry(MANAGED_KEY) != Some("true") {
+        return Err(CoreError::Invalid("marker missing".into()));
+    }
+    Ok(out)
+}
+
+/// Puts the path `to` in the place of `from`. An unquoted path stays if the new one would
+/// need quotes.
+fn follow(text: &str, from: &Path, to: &Path) -> String {
+    let quoted = |p: &str| quote_arg(p).and_then(|q| escape_value(&q));
+    let (Some(from), Some(to)) = (from.to_str(), to.to_str()) else {
+        return text.to_owned();
+    };
+    let (Ok(quoted_from), Ok(quoted_to)) = (quoted(from), quoted(to)) else {
+        return text.to_owned();
+    };
+    let text = text.replace(&quoted_from, &quoted_to);
+    if !to
+        .chars()
+        .all(|c| c.is_alphanumeric() || "/._+-".contains(c))
+    {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for i in whole_paths(&text, from) {
+        out += &text[done..i];
+        out += to;
+        done = i + from.len();
+    }
+    out + &text[done..]
+}
+
+pub(super) fn part_of_name(c: char) -> bool {
+    c.is_alphanumeric() || "-_.".contains(c)
+}
+
+/// Where `path` stands in `text` by itself, not as a part of a longer path.
+pub(super) fn whole_paths<'a>(text: &'a str, path: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(path)
+        .filter(move |(i, _)| {
+            !text[..*i].ends_with(part_of_name)
+                && !text[i + path.len()..].starts_with(|c| c == '/' || part_of_name(c))
+        })
+        .map(|(i, _)| i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::error::CoreError;
     use crate::core::escape::split_exec;
-    use freedesktop_desktop_entry::DesktopEntry;
     use std::path::PathBuf;
 
     fn base(kind: Kind) -> NewEntry {
@@ -264,5 +382,76 @@ mod tests {
         for id in ["a\nX-Evil=1.desktop", "a.txt", "../a.desktop", ""] {
             assert!(render_copy(ORIG, id).is_err(), "{id:?}");
         }
+    }
+
+    fn script() -> String {
+        render(&base(Kind::Executable("/home/x/bin/a".into()))).unwrap()
+    }
+
+    /// The parser rejects a group whose last key follows its own translation.
+    #[test]
+    fn merge_survives_a_translation_before_its_field() {
+        let old = "[Desktop Entry]\nName=Mein Skript\nKeywords[de]=a;\nKeywords=b;\nX-AliaDesk-Managed=true\n[Desktop Action n]\nName=N\nExec=n\n";
+        let out = merge(&script(), old, None).unwrap();
+        assert_eq!(parse(&out).desktop_entry("Keywords"), Some("b;"));
+        assert_eq!(parse(&out).desktop_entry(MANAGED_KEY), Some("true"));
+    }
+
+    #[test]
+    fn merge_keeps_foreign_lines_and_is_stable() {
+        let old = "# oben\n[Desktop Entry]\nName[de]=Skript\nName=Mein\\sSkript\nExec = \"/home/x/bin/a\"\nTerminal=true\n# Klasse\nStartupWMClass=foo\nIcon=application-x-executable\nX-AliaDesk-Source=x.desktop\nX-AliaDesk-Managed=true\n\n[Desktop Action n]\nName=Neu\nExec=foo -n";
+        let out = merge(&script(), old, None).unwrap();
+        assert_eq!(
+            out,
+            "# oben\n[Desktop Entry]\nType=Application\nVersion=1.5\nName=Mein Skript\nExec=\"/home/x/bin/a\"\nIcon=application-x-executable\nName[de]=Skript\n# Klasse\nStartupWMClass=foo\nX-AliaDesk-Managed=true\n\n[Desktop Action n]\nName=Neu\nExec=foo -n\n"
+        );
+        assert_eq!(merge(&script(), &out, None).unwrap(), out);
+        assert_eq!(merge(&script(), &script(), None).unwrap(), script());
+    }
+
+    #[test]
+    fn merge_drops_translations_of_changed_fields_only() {
+        let mut e = base(Kind::Executable("/home/x/bin/a".into()));
+        e.comment = Some("Hi".into());
+        let old = render(&e).unwrap() + "Name[de]=N\nComment[de]=K\nPath=/o\nPath[de]=/x\n";
+        e.name = "Neu".into();
+        let out = merge(&render(&e).unwrap(), &old, None).unwrap();
+        assert!(out.contains("Comment[de]=K\n"), "{out}");
+        assert!(!out.contains("Name[de]") && !out.contains("Path"), "{out}");
+        e.comment = None;
+        // must stay readable: a translation without its field is a parser error
+        let out = merge(&render(&e).unwrap(), &old, None).unwrap();
+        assert!(!out.contains("Comment"), "{out}");
+    }
+
+    #[test]
+    fn merge_handles_windows_line_ends() {
+        let old = (script() + "StartupWMClass=foo\n").replace('\n', "\r\n");
+        let out = merge(&script(), &old, None).unwrap();
+        assert_eq!(out.matches("Exec=").count(), 1);
+        assert_eq!(parse(&out).startup_wm_class(), Some("foo"));
+    }
+
+    #[test]
+    fn merge_follows_a_moved_file() {
+        let old = script()
+            + "TryExec=/x/App\nX-Other=/x/App-1.2\nX-Deep=/y/x/App\nX-Below=/x/App/sub\n[Desktop Action n]\nName=N\nExec=\"/x/App\" -n\n";
+        let to = |new: &str| {
+            merge(&script(), &old, Some((Path::new("/x/App"), Path::new(new)))).unwrap()
+        };
+        let out = to("/x/App-1.3");
+        for line in [
+            "TryExec=/x/App-1.3\n",
+            "X-Other=/x/App-1.2\n",
+            "X-Deep=/y/x/App\n",
+            "X-Below=/x/App/sub\n",
+            "Exec=\"/x/App-1.3\" -n\n",
+        ] {
+            assert!(out.contains(line), "{line}{out}");
+        }
+        // unquoted, a space would split the path: that line stays as it is
+        let out = to("/x/App neu");
+        assert!(out.contains("TryExec=/x/App\n"), "{out}");
+        assert!(out.contains("Exec=\"/x/App neu\" -n\n"), "{out}");
     }
 }
