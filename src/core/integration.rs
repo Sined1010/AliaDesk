@@ -6,7 +6,7 @@ use super::{
     error::{CoreError, Result},
     escape::split_exec_unescaped,
     fsops::{Overwrite, is_managed, reject_symlink, remove_managed, write_atomic},
-    generator::{TERMINAL_WRAP, merge, render, render_copy},
+    generator::{TERMINAL_WRAP, merge, part_of_name, render, render_copy, whole_paths},
     icons::FALLBACK_ICON,
     paths::XdgDirs,
     sanitize::{sanitize_file_name, slug, validate_url},
@@ -160,13 +160,27 @@ pub fn target_missing(m: &Managed) -> bool {
         })
 }
 
+/// Launcher text without its quoting and escapes, for comparing paths in it.
+fn plain(s: &str) -> String {
+    s.replace("\\s", " ").replace(['\\', '"', '%'], "")
+}
+
+/// The launcher names the full path `target`, in whatever spelling. Unreadable counts as yes:
+/// the answer decides about deleting `target`.
+pub fn still_names(launcher: &Path, target: &Path) -> bool {
+    let target = plain(&target.to_string_lossy());
+    fs::read(launcher).map_or(true, |b| {
+        whole_paths(&plain(&String::from_utf8_lossy(&b)), &target)
+            .next()
+            .is_some()
+    })
+}
+
 /// The first launcher (app folders, autostart and desktop, foreign ones included) that names
 /// this file, `skip` aside. Compares the raw text without quoting, so one hit too many is
 /// possible, but `LM-App` is not `App`.
 pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
-    let plain = |s: &str| s.replace("\\s", " ").replace(['\\', '"', '%'], "");
     let name = plain(file_name);
-    let part_of_name = |c: char| c.is_alphanumeric() || "-_.".contains(c);
     let names = |text: &str| {
         text.match_indices(&name)
             .any(|(i, _)| !text[..i].ends_with(part_of_name))

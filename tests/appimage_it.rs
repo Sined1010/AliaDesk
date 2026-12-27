@@ -860,7 +860,7 @@ fn replace_keeps_old_file_while_a_foreign_launcher_uses_it() {
     assert_eq!(fs::read_to_string(&x).unwrap(), text);
 }
 
-/// Rewriting such a copy would drop its translations and the note about its source.
+/// Rewriting such a copy would drop the note about its source.
 #[test]
 fn replace_never_rewrites_a_desktop_copy_of_another_app() {
     let u = Upd::new();
@@ -1249,4 +1249,40 @@ fn probe_tells_when_an_existing_old_file_will_stay() {
     assert_eq!(at(&outside), (false, true));
     assert_eq!(at(&inside), (true, false));
     assert_eq!(at(&f.p("dl/gone.AppImage")), (false, false));
+}
+
+#[test]
+fn replace_leads_own_lines_to_the_new_file() {
+    let u = Upd::new();
+    let old = u.old.display();
+    let extra = format!("TryExec={old}\n[Desktop Action n]\nName=N\nExec=\"{old}\" -n\n");
+    for m in u.row() {
+        fs::write(&m.path, fs::read_to_string(&m.path).unwrap() + &extra).unwrap();
+    }
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!((r.deleted_file, r.kept), (Some(u.old.clone()), None));
+    for m in u.row() {
+        let text = fs::read_to_string(&m.path).unwrap();
+        assert_eq!(
+            text.matches(r.appimage.to_str().unwrap()).count(),
+            3,
+            "{text}"
+        );
+    }
+}
+
+/// Unquoted, the new path with its space cannot be put in, so the line still needs the old file.
+#[test]
+fn replace_keeps_old_file_while_an_own_line_names_it() {
+    let u = Upd::named("App-1.2.AppImage", "dl/neu er/App-1.3.AppImage");
+    let p = u.row()[0].path.clone();
+    let line = format!("TryExec={}\n", u.old.display());
+    fs::write(&p, fs::read_to_string(&p).unwrap() + &line).unwrap();
+    let r = u.run(&u.new, Placement::InPlace, OldFile::Delete).unwrap();
+    assert_eq!(
+        (r.deleted_file, r.kept),
+        (None, Some(Kept::UsedBy(p.clone())))
+    );
+    assert!(u.old.exists());
+    assert!(fs::read_to_string(&p).unwrap().contains(&line));
 }

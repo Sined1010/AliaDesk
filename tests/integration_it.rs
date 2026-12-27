@@ -531,3 +531,20 @@ fn a_web_address_is_no_moved_file() {
             .contains(&format!("X-Home={url}\n"))
     );
 }
+
+#[test]
+fn still_names_sees_every_spelling_of_a_path() {
+    let fx = Fx::new();
+    let f = fx.p("a.desktop");
+    let hit = |line: &str, target: &str| {
+        fs::write(&f, format!("[Desktop Entry]\n{line}\n")).unwrap();
+        still_names(&f, Path::new(target))
+    };
+    assert!(hit(
+        "TryExec=/x/Meine\\sApp.AppImage",
+        "/x/Meine App.AppImage"
+    ));
+    assert!(hit("Exec=\"/x/App\" -n", "/x/App"));
+    assert!(!hit("Exec=\"/x/App-1.3\"", "/x/App"));
+    assert!(!hit("Exec=/y/x/App", "/x/App"));
+}

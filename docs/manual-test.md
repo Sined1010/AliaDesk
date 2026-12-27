@@ -48,6 +48,7 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 19. **Bearbeiten:**
     - Stift beim Skript klicken. Das Formular ist ausgefüllt. Namen ändern, ein `.png`-Symbol wählen und speichern. Liste und Desktop zeigen beides neu an.
     - Dann die `.png` umbenennen und erneut auf den Stift klicken. Die Warnung „Dieses Symbol kann nicht angezeigt werden …“ erscheint.
+    - In der `.desktop`-Datei des Skripts im Texteditor `StartupWMClass=probe` und `Name[de]=Probe` anfügen, dann über den Stift nur das Symbol ändern und speichern. Beide Zeilen sind noch da. Danach den Namen ändern: `Name[de]` ist weg, `StartupWMClass` bleibt, und der Desktop zeigt den neuen Namen.
 20. **Entfernen ohne AppImage:** Mülleimer beim Web-Link klicken. Die Rückfrage sagt, dass das Ziel unverändert bleibt. Nach „Entfernen“ ist das Desktop-Symbol weg.
 
 ## Installierte Apps und Einstellungen

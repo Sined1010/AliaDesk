@@ -357,7 +357,7 @@ pub fn replace(
     };
 
     // Everything is read and rendered before a file is touched. Copies of installed apps
-    // (`source`) stay as they are: `update` would drop their translations and source.
+    // (`source`) stay as they are: `update` would drop the note about their source.
     let retarget = |mut e: NewEntry| {
         e.kind = match e.kind {
             Kind::Executable(_) => Kind::Executable(target.clone()),
@@ -436,6 +436,11 @@ pub fn replace(
         return Ok(r);
     }
     let done: Vec<PathBuf> = todo.into_iter().map(|(m, _)| m.path).collect();
+    // a line added by hand that `update` could not lead to the new file
+    if let Some(p) = done.iter().find(|p| integration::still_names(p, old)) {
+        r.kept = Some(Kept::UsedBy(p.clone()));
+        return Ok(r);
+    }
     match (
         used_by(dirs, appimage_dir, old, &done),
         deletable(dirs, appimage_dir, old),
