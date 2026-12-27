@@ -2,6 +2,7 @@
 //! Removing own entries: a plain confirmation, or the graded AppImage dialog.
 
 use super::app::Message;
+use super::dialog_buttons;
 use super::list::{Problem, Row};
 use crate::core::appimage::RemoveScope;
 use crate::fl;
@@ -37,26 +38,44 @@ pub fn view(m: &Manage, busy: bool) -> Element<'_, Message> {
             .primary_action(confirm(fl!("remove")))
             .secondary_action(cancel),
         Manage::AppImage(row, path) => {
-            let d = widget::dialog()
-                .title(fl!("remove-title", name = row.app.name.as_str()))
-                .body(hint(
-                    row,
-                    fl!("remove-appimage-body", path = path.display().to_string()),
-                ))
+            let dialog = move || {
+                widget::dialog()
+                    .title(fl!("remove-title", name = row.app.name.as_str()))
+                    .body(hint(
+                        row,
+                        fl!("remove-appimage-body", path = path.display().to_string()),
+                    ))
+            };
+            let remove = Message::RemoveAppImage;
+            // (a) does nothing for a desktop-only entry, so it is offered only with a menu entry
+            if row.menu.is_some() {
+                return dialog_buttons::view(
+                    dialog,
+                    [
+                        (
+                            fl!("remove-menu-only"),
+                            widget::button::standard,
+                            (!busy).then_some(remove(RemoveScope::MenuOnly)),
+                        ),
+                        (
+                            fl!("cancel"),
+                            widget::button::standard,
+                            Some(Message::CloseDialog),
+                        ),
+                        (
+                            fl!("remove-everything"),
+                            widget::button::destructive,
+                            Some(remove(RemoveScope::Everything)),
+                        ),
+                    ],
+                );
+            }
+            dialog()
                 .primary_action(
                     widget::button::destructive(fl!("remove-everything"))
-                        .on_press(Message::RemoveAppImage(RemoveScope::Everything)),
+                        .on_press(remove(RemoveScope::Everything)),
                 )
-                .secondary_action(cancel);
-            // (a) does nothing for a desktop-only entry, so it is offered only with a menu entry
-            match row.menu {
-                Some(_) => d.tertiary_action(
-                    widget::button::standard(fl!("remove-menu-only")).on_press_maybe(
-                        (!busy).then_some(Message::RemoveAppImage(RemoveScope::MenuOnly)),
-                    ),
-                ),
-                None => d,
-            }
+                .secondary_action(cancel)
         }
         Manage::Everything(path) => widget::dialog()
             .title(fl!("remove-everything-title"))

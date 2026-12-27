@@ -2,6 +2,7 @@
 
 mod app;
 pub mod config;
+mod dialog_buttons;
 mod filter_bar;
 pub mod i18n;
 mod list;
