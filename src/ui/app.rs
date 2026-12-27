@@ -1757,6 +1757,34 @@ mod tests {
         );
     }
 
+    /// Three messages follow a click, and each builds the list anew.
+    #[test]
+    fn a_switch_moves_on_in_the_first_frame_of_a_new_list() {
+        let mut app = three_apps();
+        let mut cache = Cache::new();
+        let start = Instant::now();
+        frame(&app, &mut cache, start);
+        let _ = app.update(Message::Toggle("0".into(), true));
+        let mut at = |ms| {
+            frame(
+                &app,
+                &mut cache,
+                start + std::time::Duration::from_millis(ms),
+            )
+        };
+        let mut last = at(0);
+        for ms in (11..=99).step_by(11) {
+            let now = at(ms);
+            // the curve starts slowly: less than a shade in the first frames
+            assert!(ms < 33 || now != last, "stands still at {ms} ms");
+            last = now;
+        }
+        for ms in (110..=187).step_by(11) {
+            last = at(ms);
+        }
+        assert!(last == at(198), "has arrived");
+    }
+
     #[test]
     fn in_parallel_visits_every_item_once() {
         for count in [0, 1, 3, 4, 113] {

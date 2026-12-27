@@ -480,13 +480,11 @@ fn view(
                 Message::OpenManage(row.app.id.clone()),
             )
         }))
-        .push(
-            widget::toggler(row.on_desktop() ^ toggling)
-                .duration(super::SWITCH_TIME)
-                .spacing(8)
-                .label(fl!("toggle-desktop"))
-                .on_toggle_maybe(enabled.then_some(move |on| Message::Toggle(id.clone(), on))),
-        )
+        .push(super::switch::view(
+            fl!("toggle-desktop"),
+            row.on_desktop() ^ toggling,
+            enabled.then_some(move |on| Message::Toggle(id.clone(), on)),
+        ))
         .spacing(if compact {
             space.space_xxs
         } else {

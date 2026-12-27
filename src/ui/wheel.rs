@@ -98,12 +98,12 @@ impl Widget<Message, Theme, Renderer> for Wheel<'_> {
         let motion = t.state.downcast_mut::<Motion>();
         let child = self.content.as_widget_mut();
         let tree = &mut t.children[0];
-        // After a rebuild iced List creates visible children on the first redraw.
-        // Give the switches one frame to start their native animation.
+        // After a rebuild iced List only creates its rows on the first redraw. Hand it on
+        // twice, or a moving switch stands still for a frame after every message.
         if matches!(event, Event::Window(window::Event::RedrawRequested(_)))
             && std::mem::take(&mut motion.rows_rebuilt)
         {
-            s.request_redraw();
+            child.update(tree, event, l, cursor, r, c, s, v);
         }
         match event {
             Event::Keyboard(cosmic::iced::keyboard::Event::ModifiersChanged(keys)) => {
@@ -154,8 +154,8 @@ impl Widget<Message, Theme, Renderer> for Wheel<'_> {
             _ if !cursor.is_over(l.bounds()) => motion.remaining = 0.,
             _ => {}
         }
-        // A disabled COSMIC switch stops animating. Keep it running but
-        // ignore a second click while the desktop change is in flight.
+        // The switches look usable while a desktop change is in flight, but ignore a
+        // second click until it is done.
         let cursor = match event {
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
             | Event::Touch(cosmic::iced::touch::Event::FingerLifted { .. })

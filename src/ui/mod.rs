@@ -9,6 +9,7 @@ mod list;
 mod manage_dialog;
 mod new_dialog;
 mod settings;
+mod switch;
 mod update_dialog;
 mod wheel;
 
