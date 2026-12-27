@@ -210,6 +210,7 @@ fn follow(text: &str, from: &Path, to: &Path) -> String {
         _ => w.to_owned(),
     };
     let line = |line: &str| match line.split_once('=') {
+        _ if line.trim_start().starts_with('#') => line.to_owned(),
         // quotes inside quotes: too easy to get wrong
         Some((key, value)) if key.trim() == "Exec" && !value.contains("\\\"") => {
             let mut in_quotes = false;
@@ -458,6 +459,8 @@ mod tests {
             ("/x/App", "/x/Neu", "TryExec=/x/App (1).AppImage", None),
             ("/x/App", "/x/Neu", "X-Home=https://a.de/?f=/x/App", None),
             ("/", "/x/Neu", "Keywords=TCP / IP;", None),
+            ("/x/App", "/x/Neu", "#TryExec=/x/App", None),
+            ("/x/App", "/x/Neu", "# Exec=\"/x/App\" -n", None),
             (
                 "/x/App",
                 "/x/App++",
