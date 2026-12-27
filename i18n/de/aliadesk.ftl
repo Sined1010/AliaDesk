@@ -128,20 +128,18 @@ update-found = Neue Version { $version } gefunden: { $path }
 update-found-unversioned = Andere Datei gleichen Namens gefunden, vermutlich neuer: { $path }
 notices-updates =
     { $count ->
-        [one] 1 neue Version gefunden
-       *[other] { $count } neue Versionen gefunden
+        [one] 1 neue Version
+       *[other] { $count } neue Versionen
     }
 target-missing = Ziel nicht gefunden: { $path }
 app-not-installed = App nicht gefunden, vermutlich deinstalliert
 notices-problems =
     { $count ->
-        [one] Bei 1 Verknüpfung fehlt das Ziel
-       *[other] Bei { $count } Verknüpfungen fehlt das Ziel
+        [one] 1 Ziel fehlt
+       *[other] { $count } Ziele fehlen
     }
 remove-missing-target = Das Ziel wurde nicht gefunden. Liegt es auf einem Laufwerk, das gerade nicht verbunden ist?
 remove-not-installed = Die App wurde nicht gefunden. Liegt sie auf einem Laufwerk, das gerade nicht verbunden ist?
-notices-show = Anzeigen
-notices-show-all = Alle zeigen
 update-search = Beim Start nach neuen AppImage-Versionen suchen
 download-dir = Zusätzlich durchsuchter Ordner: { $path }
 download-dir-none = Kein Download-Ordner eingerichtet

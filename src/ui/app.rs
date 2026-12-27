@@ -85,8 +85,8 @@ pub struct AppModel {
     found: Vec<Found>,
     /// Counts searches, so a late result of an older one is dropped.
     search_gen: u64,
-    /// The list shows only rows with a notice.
-    only_notices: bool,
+    /// The line above the list is unfolded.
+    notices_open: bool,
     /// The system's download folder, read once.
     system_downloads: Option<PathBuf>,
     /// Counts opened forms, so a late `Saved` never lands in a newer form.
@@ -152,7 +152,7 @@ pub enum Message {
     UpdatesFound(u64, Vec<Found>),
     /// Switch the own row with this app id to the version found for it.
     UpdateRow(String),
-    ShowNotices(bool),
+    ToggleNotices,
     SetUpdateSearch(bool),
     /// `None`: back to the system's folder.
     SetDownloadDir(Option<PathBuf>),
@@ -255,7 +255,7 @@ impl cosmic::Application for AppModel {
         match escape_message(
             self.dialog.as_ref(),
             self.core.show_context(),
-            self.only_notices,
+            self.notices_open,
         ) {
             Some(m) => self.update(m),
             None => Task::none(),
@@ -320,33 +320,6 @@ impl cosmic::Application for AppModel {
                 self.pending_toggle.is_some(),
             )
         };
-        let (updates, problems) = list::count_notices(&self.rows);
-        let notices = (updates + problems > 0).then(|| {
-            let line = |n: usize, text: String| (n > 0).then(|| widget::text::body(text));
-            let button = if self.only_notices {
-                fl!("notices-show-all")
-            } else {
-                fl!("notices-show")
-            };
-            widget::container(
-                widget::row::with_capacity(2)
-                    .push(
-                        widget::column::with_capacity(2)
-                            .push_maybe(line(updates, fl!("notices-updates", count = updates)))
-                            .push_maybe(line(problems, fl!("notices-problems", count = problems)))
-                            .width(Length::Fill),
-                    )
-                    .push(
-                        widget::button::standard(button)
-                            .on_press(Message::ShowNotices(!self.only_notices)),
-                    )
-                    .spacing(space.space_s)
-                    .align_y(cosmic::iced::Alignment::Center),
-            )
-            .class(cosmic::theme::Container::Card)
-            .padding(space.space_xs)
-            .width(Length::Fill)
-        });
         let content = widget::column::with_capacity(5)
             .push_maybe(banner.map(|b| {
                 widget::container(widget::text::body(b))
@@ -363,7 +336,7 @@ impl cosmic::Application for AppModel {
                     .on_clear(Message::Search(String::new())),
             )
             .push(super::filter_bar::view(&self.filters))
-            .push_maybe(notices)
+            .push_maybe(list::notices(&self.rows, self.notices_open, !self.busy))
             .push(list)
             .spacing(space.space_s)
             .padding(space.space_s);
@@ -394,7 +367,7 @@ impl cosmic::Application for AppModel {
         match message {
             Message::Search(q) => {
                 self.query = q;
-                self.only_notices = false;
+                self.notices_open = false;
                 self.refresh_list();
             }
             Message::SetFilter(id) => {
@@ -402,7 +375,7 @@ impl cosmic::Application for AppModel {
                     self.kept.clear();
                 }
                 self.filters.activate(id);
-                self.only_notices = false;
+                self.notices_open = false;
                 self.refresh_list();
                 let key = self.filter().key().to_owned();
                 if let Some(h) = &self.config_handle {
@@ -783,10 +756,7 @@ impl cosmic::Application for AppModel {
                     self.set_found(found);
                 }
             }
-            Message::ShowNotices(on) => {
-                self.only_notices = on;
-                self.refresh_list();
-            }
+            Message::ToggleNotices => self.notices_open = !self.notices_open,
             Message::SetUpdateSearch(on) => {
                 match &self.config_handle {
                     Some(h) => {
@@ -873,7 +843,7 @@ impl AppModel {
             scan: None,
             found: Vec::new(),
             search_gen: 0,
-            only_notices: false,
+            notices_open: false,
             system_downloads: paths::download_dir(&XdgDirs::from_env().home),
             form_gen: 0,
             dir_error: None,
@@ -954,15 +924,13 @@ impl AppModel {
     }
 
     fn refresh_list(&mut self) {
-        // the last notice is gone: back to the whole list
-        self.only_notices &= self.rows.iter().any(Row::has_notice);
+        self.notices_open &= self.rows.iter().any(Row::has_notice);
         let indices = visible_indices(
             &self.rows,
             &self.kept,
             &self.query,
             self.filter(),
             self.config.show_hidden,
-            self.only_notices,
         );
         self.visible = list::Visible::new(&indices);
     }
@@ -1170,22 +1138,17 @@ impl AppModel {
     }
 }
 
-/// Row indices the list shows; `kept` rows count as on the desktop. `only_notices` shows
-/// every row with a notice, whatever the filter and the search say.
+/// Row indices the list shows; `kept` rows count as on the desktop.
 fn visible_indices(
     rows: &[Row],
     kept: &HashSet<String>,
     query: &str,
     filter: Filter,
     show_hidden: bool,
-    only_notices: bool,
 ) -> Vec<usize> {
     rows.iter()
         .enumerate()
         .filter_map(|(i, r)| {
-            if only_notices {
-                return r.has_notice().then_some(i);
-            }
             let on_desktop = r.on_desktop() || kept.contains(&r.app.id);
             filter::matches(&r.app, on_desktop, r.own, query, filter, show_hidden).then_some(i)
         })
@@ -1418,18 +1381,18 @@ fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
 }
 
 /// What Esc does: the same as the cancel button of the open dialog, else close the drawer,
-/// else go back from the notices to the whole list.
+/// else fold the notices.
 fn escape_message(
     dialog: Option<&Dialog>,
     drawer_open: bool,
-    only_notices: bool,
+    notices_open: bool,
 ) -> Option<Message> {
     match dialog {
         Some(Dialog::Form(d)) if d.overwrite.is_some() => Some(Message::ConfirmOverwrite(false)),
         Some(Dialog::Form(d)) if d.shows_question() => Some(Message::CancelReplace),
         Some(_) => Some(Message::CloseDialog),
         None if drawer_open => Some(Message::ToggleSettings),
-        None => only_notices.then_some(Message::ShowNotices(false)),
+        None => notices_open.then_some(Message::ToggleNotices),
     }
 }
 
@@ -1461,7 +1424,7 @@ mod tests {
         let manage = Dialog::Manage(Manage::Everything("/h/a.AppImage".into()));
         assert_eq!(esc(Some(&manage), false), "Some(CloseDialog)");
         assert_eq!(esc(None, true), "Some(ToggleSettings)");
-        assert_eq!(esc(None, false), "Some(ShowNotices(false))");
+        assert_eq!(esc(None, false), "Some(ToggleNotices)");
         assert!(escape_message(None, false, false).is_none());
     }
 
@@ -1560,6 +1523,17 @@ mod tests {
     }
 
     #[test]
+    fn notices_close_with_the_last_one_and_on_a_filter_click() {
+        let (mut app, _) = AppModel::start(cosmic::Core::default(), None);
+        app.notices_open = true;
+        app.refresh_list();
+        assert!(!app.notices_open, "nothing to show");
+        app.notices_open = true;
+        let _ = app.update(Message::SetFilter(app.filters.active()));
+        assert!(!app.notices_open);
+    }
+
+    #[test]
     fn in_parallel_visits_every_item_once() {
         for count in [0, 1, 3, 4, 113] {
             let hits: Vec<_> = (0..count).map(|_| AtomicUsize::new(0)).collect();
@@ -1606,7 +1580,7 @@ mod tests {
     }
 
     #[test]
-    fn switched_off_apps_stay_in_the_desktop_tab_and_notices_can_be_shown_alone() {
+    fn switched_off_apps_stay_in_the_desktop_tab() {
         let row = |id: &str, on: bool| Row {
             app: crate::core::entry::AppEntry {
                 id: id.into(),
@@ -1633,9 +1607,9 @@ mod tests {
                 exec_target: None,
             }),
         };
-        let mut rows = [row("a", true), row("b", false), row("c", false)];
+        let rows = [row("a", true), row("b", false), row("c", false)];
         let kept: HashSet<String> = ["b".to_owned()].into();
-        let shown = |q: &str| visible_indices(&rows, &kept, q, Filter::OnDesktop, false, false);
+        let shown = |q: &str| visible_indices(&rows, &kept, q, Filter::OnDesktop, false);
         assert_eq!(
             shown(""),
             [0, 1],
@@ -1643,18 +1617,8 @@ mod tests {
         );
         assert_eq!(shown("a"), [0], "search still filters kept rows");
         assert_eq!(
-            visible_indices(&rows, &HashSet::new(), "", Filter::OnDesktop, false, false),
+            visible_indices(&rows, &HashSet::new(), "", Filter::OnDesktop, false),
             [0]
-        );
-        // "Anzeigen" lists exactly the counted rows, whatever filter and search say
-        rows[2].update = Some(Found {
-            old: "/h/c-1.AppImage".into(),
-            new: "/h/c-2.AppImage".into(),
-            version: None,
-        });
-        assert_eq!(
-            visible_indices(&rows, &kept, "a", Filter::OnDesktop, false, true),
-            [2]
         );
     }
 }

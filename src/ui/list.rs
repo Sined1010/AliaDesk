@@ -74,6 +74,99 @@ pub fn count_notices(rows: &[Row]) -> (usize, usize) {
     (updates, all - updates)
 }
 
+fn notice(row: &Row) -> Option<String> {
+    if let Some(f) = &row.update {
+        let path = f.new.display().to_string();
+        return Some(match &f.version {
+            Some(v) => fl!("update-found", version = v.as_str(), path = path),
+            None => fl!("update-found-unversioned", path = path),
+        });
+    }
+    row.problem.as_ref().map(|p| match p {
+        Problem::MissingTarget(t) => fl!("target-missing", path = t.display().to_string()),
+        Problem::NotInstalled => fl!("app-not-installed"),
+    })
+}
+
+/// The line above the list that counts the notices; unfolded it lists them.
+pub fn notices(rows: &[Row], open: bool, idle: bool) -> Option<Element<'_, Message>> {
+    let (updates, problems) = count_notices(rows);
+    let title = [
+        (updates, fl!("notices-updates", count = updates)),
+        (problems, fl!("notices-problems", count = problems)),
+    ]
+    .into_iter()
+    .filter_map(|(n, text)| (n > 0).then_some(text))
+    .collect::<Vec<_>>()
+    .join(" · ");
+    if title.is_empty() {
+        return None;
+    }
+    let space = cosmic::theme::spacing();
+    let symbol = |name: &'static str| widget::icon::from_name(name).size(16).icon();
+    let line = widget::button::custom(
+        widget::row::with_capacity(3)
+            .push(symbol("dialog-information-symbolic"))
+            .push(widget::text::body(title.clone()).width(Length::Fill))
+            .push(symbol(if open {
+                "pan-up-symbolic"
+            } else {
+                "pan-down-symbolic"
+            }))
+            .spacing(space.space_s)
+            .align_y(Alignment::Center),
+    )
+    .class(cosmic::theme::Button::ListItem(
+        cosmic::theme::active().cosmic().corner_radii.radius_s,
+    ))
+    .padding([space.space_xxs, space.space_s])
+    .width(Length::Fill)
+    .name(title)
+    .on_press(Message::ToggleNotices);
+    let entries = open.then(|| {
+        let entries = rows.iter().filter_map(|row| {
+            let id = row.app.id.clone();
+            let (label, message) = if row.update.is_some() {
+                (fl!("replace-confirm"), Message::UpdateRow(id))
+            } else {
+                (fl!("remove"), Message::OpenManage(id))
+            };
+            let text = widget::column::with_capacity(2)
+                .push(widget::text::body(&row.app.name).wrapping(Wrapping::WordOrGlyph))
+                .push(widget::text::caption(notice(row)?).wrapping(Wrapping::WordOrGlyph))
+                .width(Length::Fill);
+            let entry = widget::row::with_capacity(3)
+                .push(widget::icon(row.icon_handle().clone().refreshed()).size(32))
+                .push(text)
+                .push(widget::button::standard(label).on_press_maybe(idle.then_some(message)))
+                .spacing(space.space_s)
+                .align_y(Alignment::Center);
+            Some(
+                widget::container(entry)
+                    .class(cosmic::theme::Container::Background)
+                    .padding([space.space_xxs, space.space_s])
+                    .width(Length::Fill)
+                    .into(),
+            )
+        });
+        widget::container(widget::scrollable(
+            widget::column::with_children(entries.collect::<Vec<_>>()).spacing(space.space_xxs),
+        ))
+        .padding([0, space.space_xxs, space.space_xxs, space.space_xxs])
+        .max_height(280.)
+    });
+    Some(
+        widget::container(
+            widget::column::with_capacity(2)
+                .push(line)
+                .push_maybe(entries),
+        )
+        .class(cosmic::theme::Container::Card)
+        .width(Length::Fill)
+        .into(),
+    )
+}
+
 /// Sets the hint about a newer file on every own row, and clears old ones.
 pub fn apply_updates(rows: &mut [Row], found: &[Found]) {
     for row in rows {
@@ -297,26 +390,14 @@ fn view(
     if let Some(c) = &row.app.comment {
         text = text.push(widget::text::caption(c).wrapping(Wrapping::WordOrGlyph));
     }
-    if let Some(f) = &row.update {
-        let path = f.new.display().to_string();
-        let hint = match &f.version {
-            Some(v) => fl!("update-found", version = v.as_str(), path = path),
-            None => fl!("update-found-unversioned", path = path),
-        };
-        text = text
-            .push(widget::text::caption(hint).wrapping(Wrapping::WordOrGlyph))
-            .push(
-                widget::button::standard(fl!("replace-confirm"))
-                    .on_press_maybe(idle.then(|| Message::UpdateRow(row.app.id.clone()))),
-            );
-    } else if let Some(p) = &row.problem {
-        let hint = match p {
-            Problem::MissingTarget(t) => {
-                fl!("target-missing", path = t.display().to_string())
-            }
-            Problem::NotInstalled => fl!("app-not-installed"),
-        };
+    if let Some(hint) = notice(row) {
         text = text.push(widget::text::caption(hint).wrapping(Wrapping::WordOrGlyph));
+    }
+    if row.update.is_some() {
+        text = text.push(
+            widget::button::standard(fl!("replace-confirm"))
+                .on_press_maybe(idle.then(|| Message::UpdateRow(row.app.id.clone()))),
+        );
     }
     let id = row.app.id.clone();
     let button = |icon: &'static str, tip: String, msg: Message| {
@@ -494,6 +575,39 @@ pub(super) mod tests {
             right = bounds.x + bounds.width;
         }
         assert!(right <= limits.max().width);
+    }
+
+    /// One line until it is opened, then one entry per row with a notice, also at 360 px.
+    #[test]
+    fn notices_unfold_below_one_line() {
+        let renderer = renderer();
+        let mut entries = rows(
+            ["a", "b", "c"].map(|n| app(n, &format!("/{n}"))).to_vec(),
+            &[],
+        );
+        assert!(notices(&entries, true, true).is_none());
+        entries[0].update = Some(Found {
+            old: "/a".into(),
+            new: format!("/{}", "p".repeat(100)).into(),
+            version: Some("2".into()),
+        });
+        entries[2].problem = Some(Problem::MissingTarget("/gone".into()));
+        let sizes = |open| {
+            let mut e = notices(&entries, open, true).unwrap();
+            let mut tree = Tree::new(&e);
+            let limits = layout::Limits::new(Size::ZERO, Size::new(328., 600.));
+            let node = e.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            let parts = node.children()[0].children().to_vec();
+            (node.size(), parts)
+        };
+        let (closed, parts) = sizes(false);
+        assert_eq!(parts.len(), 1);
+        assert!(closed.height < 60., "{closed:?}");
+        let (open, parts) = sizes(true);
+        assert!(open.height > closed.height && open.height <= 340. && open.width <= 328.);
+        // container, scrollable, column
+        let list = &parts[1].children()[0].children()[0];
+        assert_eq!(list.children().len(), 2);
     }
 
     #[test]

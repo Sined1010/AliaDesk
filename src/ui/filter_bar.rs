@@ -332,7 +332,7 @@ impl Widget<Message, Theme, Renderer> for Bar<'_> {
         if let Some(i) = next
             && let Some(key) = self.0.iter().nth(i)
         {
-            // also for the active one: it leads back from the list of notices
+            // also for the active one: it folds the notices
             shell.publish(Message::SetFilter(key));
             shell.capture_event();
         }
@@ -531,7 +531,7 @@ mod tests {
         }
     }
 
-    /// The list may show only the rows with a notice; the active filter is the way back.
+    /// A click on any filter folds the notices.
     #[test]
     fn a_click_on_the_active_filter_is_reported() {
         let mut model = SingleSelectModel::default();

@@ -128,20 +128,18 @@ update-found = New version { $version } found: { $path }
 update-found-unversioned = Another file with the same name found, probably newer: { $path }
 notices-updates =
     { $count ->
-        [one] 1 new version found
-       *[other] { $count } new versions found
+        [one] 1 new version
+       *[other] { $count } new versions
     }
 target-missing = Target not found: { $path }
 app-not-installed = App not found, probably uninstalled
 notices-problems =
     { $count ->
-        [one] The target of 1 shortcut is missing
-       *[other] The targets of { $count } shortcuts are missing
+        [one] 1 target missing
+       *[other] { $count } targets missing
     }
 remove-missing-target = The target was not found. Is it on a drive that is not connected right now?
 remove-not-installed = The app was not found. Is it on a drive that is not connected right now?
-notices-show = Show
-notices-show-all = Show all
 update-search = Look for new AppImage versions at start
 download-dir = Folder searched as well: { $path }
 download-dir-none = No download folder set up

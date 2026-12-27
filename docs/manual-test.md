@@ -74,7 +74,7 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 
 Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner verschieben“ und mit Menü und Desktop importieren. Eine Kopie davon als `Foo-1.3.AppImage` nach `~/Downloads` legen. Frisch abgelegte Dateien bietet AliaDesk erst nach zehn Sekunden an, danach neu einlesen.
 
-24. **Suche beim Start:** AliaDesk neu starten. Über der Liste steht „1 neue Version gefunden“. **„Anzeigen“** zeigt nur diese Zeile mit vollem Pfad, „Alle zeigen“, Esc und jeder Klick auf einen Filter (auch auf den schon gewählten) wieder die ganze Liste.
+24. **Suche beim Start:** AliaDesk neu starten. Über der Liste steht eine Zeile **„1 neue Version“**. Ein Klick klappt sie auf: App, voller Pfad und „Aktualisieren“. Noch ein Klick, Esc oder ein Klick auf einen Filter klappt sie zu. Die App-Liste bleibt dabei vollständig.
 25. **Abbrechen:** „Aktualisieren“ klicken. Die Frage nennt alte und neue Datei und sagt, dass die neue in den AppImage-Ordner verschoben wird. Mit „Abbrechen“ und beim zweiten Mal mit Esc schließen. Nichts hat sich geändert.
 26. **Alte behalten:** „Aktualisieren“ → „Alte behalten“. Beide Dateien liegen in `~/Applications`, der Hinweis ist weg, und die App startet aus Menü und Desktop.
 27. **Alte löschen über den Stift:** `Foo-1.4.AppImage` nach `~/Downloads` legen. Stift → **„Neue Version wählen …“** → Datei wählen, Namen ändern, Speichern. „Abbrechen“ führt zurück ins Formular, die Änderung ist noch da. Noch einmal speichern und „Alte löschen“ wählen. `Foo-1.3.AppImage` ist weg, `Foo-1.2.AppImage` noch da.
@@ -84,7 +84,7 @@ Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner 
 
 ## Kaputte Starter und Tastatur
 
-31. **Ziel fehlt:** Eine Verknüpfung auf eine Testdatei anlegen, die Datei umbenennen und neu einlesen. Die Zeile zeigt „Ziel nicht gefunden“ mit Pfad. Der Mülleimer fragt nach einem nicht verbundenen Laufwerk.
+31. **Ziel fehlt:** Eine Verknüpfung auf eine Testdatei anlegen, die Datei umbenennen und neu einlesen. Über der Liste steht „1 Ziel fehlt“, aufgeklappt mit „Entfernen“. Die Zeile der App zeigt „Ziel nicht gefunden“ mit Pfad. Der Mülleimer fragt nach einem nicht verbundenen Laufwerk.
 32. **App deinstalliert:** Eine entbehrliche App auf den Desktop legen, sie deinstallieren und neu einlesen. Die Zeile bleibt mit „App nicht gefunden, vermutlich deinstalliert“, hat einen Mülleimer und keinen Stift.
 33. **Strg+N** öffnet das Formular für eine neue Verknüpfung, auch wenn das Suchfeld aktiv ist. Bei offenem, halb ausgefülltem Formular ändert Strg+N nichts.
 
