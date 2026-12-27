@@ -11,9 +11,9 @@
   <summary xml:lang="de">Offline-Verknüpfungsverwaltung für den COSMIC-Desktop</summary>
   <description>
     <p>AliaDesk lists the apps installed on your system and lets you put a shortcut on your desktop. It can also create launchers for AppImage files, on the desktop and in the app menu, and switch them to a newer version of the file.</p>
-    <p>It works completely offline and never connects to the internet. It collects no data and never starts a program itself.</p>
-    <p xml:lang="de">AliaDesk listet die installierten Apps auf und legt auf Wunsch eine Verknüpfung auf den Desktop. Auch für AppImage-Dateien lassen sich Starter anlegen, auf dem Desktop und im App-Menü, und auf eine neuere Version der Datei umstellen.</p>
-    <p xml:lang="de">Die App arbeitet vollständig offline und verbindet sich nie mit dem Internet. Sie sammelt keine Daten und startet selbst nie ein Programm.</p>
+    <p>It works completely offline and never connects to the internet. It collects no data and never starts your programs itself.</p>
+    <p xml:lang="de">AliaDesk listet die installierten Apps auf und legt auf Wunsch eine Verknüpfung auf den Desktop. Auch für AppImage-Dateien lassen sich Verknüpfungen anlegen, auf dem Desktop und im App-Menü, und auf eine neuere Version der Datei umstellen.</p>
+    <p xml:lang="de">Die App arbeitet vollständig offline und verbindet sich nie mit dem Internet. Sie sammelt keine Daten und startet nie selbst deine Programme.</p>
   </description>
   <url type="homepage">https://github.com/Sined1010/AliaDesk</url>
   <url type="bugtracker">https://github.com/Sined1010/AliaDesk/issues</url>
@@ -46,9 +46,9 @@
           <li>Ctrl+N opens the form for a new launcher</li>
         </ul>
         <ul xml:lang="de">
-          <li>Findet neuere Versionen deiner AppImages auf dem Rechner und stellt die Starter darauf um</li>
+          <li>Findet neuere Versionen deiner AppImages auf dem Rechner und stellt die Verknüpfungen darauf um</li>
           <li>Fragt, ob die alte Version behalten oder gelöscht werden soll</li>
-          <li>Kennzeichnet Starter ohne Ziel und Verknüpfungen entfernter Apps</li>
+          <li>Kennzeichnet defekte Verknüpfungen und Verknüpfungen entfernter Apps</li>
           <li>Eine Datei oder einen Ordner aufs Fenster ziehen, um eine Verknüpfung dafür anzulegen</li>
           <li>Strg+N öffnet das Formular für eine neue Verknüpfung</li>
         </ul>

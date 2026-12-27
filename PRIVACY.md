@@ -4,9 +4,9 @@ AliaDesk works offline. It reads and writes local files and talks to other progr
 
 ## What it does not do
 
-- It contains no HTTP, TLS or DNS code. The crates for that (reqwest, hyper, rustls, openssl, hickory and others) are banned in `deny.toml`, and CI fails if one of them appears in the dependency tree.
+- It contains no HTTP, TLS or DNS library. The crates for that (reqwest, hyper, rustls, openssl, hickory and others) are banned in `deny.toml`, and CI fails if one of them appears in the dependency tree.
 - It has no telemetry, analytics or online update check. It writes no log files and nothing about how you use it. A localization error may print one line to stderr.
-- It never executes anything, AppImages included. It writes launchers, and COSMIC starts them when you click one.
+- It never starts your programs or AppImages. It writes launchers, and COSMIC starts them when you click one. When the window opens, the window library (`sctk-adwaita`, used by libcosmic) runs three system tools, `dbus-send`, `gsettings` and `fc-match`, to read the color scheme, the title font and the button layout.
 
 ## What it connects to
 
@@ -16,7 +16,7 @@ Local Unix sockets only:
 - the accessibility bus;
 - the display server, which also passes on the path of a file you drag onto the window. AliaDesk then reads the first 16 bytes to see what kind of file it is.
 
-These are connections between programs on your computer, not network traffic.
+These are connections between programs on your computer, not network traffic. The libraries follow the addresses your system gives them: if you set `DBUS_SESSION_BUS_ADDRESS` or an X11 `DISPLAY` to another computer yourself, they connect to that one.
 
 ## What it stores
 
