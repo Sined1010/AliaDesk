@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use aliadesk::core::entry::{AppEntry, Format};
 use aliadesk::core::paths::XdgDirs;
-use aliadesk::core::scanner::scan;
+use aliadesk::core::scanner::{installed_ids, scan};
 use std::fs;
 use std::path::PathBuf;
 
@@ -28,12 +28,14 @@ impl Fx {
         XdgDirs {
             home: self.p("home"),
             data_home: self.p("home/.local/share"),
+            config_home: self.p("home/.config"),
             data_dirs: vec![self.p("usr/share")],
             extra_app_dirs: vec![
                 self.p("var/lib/flatpak/exports/share/applications"),
                 self.p("var/lib/snapd/desktop/applications"),
             ],
             desktop: None,
+            desktops: vec!["pop".into(), "COSMIC".into()],
         }
     }
     fn scan(&self) -> Vec<AppEntry> {
@@ -147,6 +149,41 @@ fn localized_name() {
     assert_eq!(r[0].name, "Rechner");
 }
 
+/// The parser library panics on this one, which used to leave the whole list empty.
+#[test]
+fn a_file_the_parser_panics_on_is_skipped() {
+    let fx = Fx::new();
+    let bad = app("Bad", "X-Ubuntu-Gettext-Domain=\0z\n");
+    fx.put(&format!("{SYS}/bad.desktop"), &bad);
+    fx.put(&format!("{SYS}/ok.desktop"), &app("Ok", ""));
+    let ids: Vec<_> = fx.scan().into_iter().map(|a| a.id).collect();
+    assert_eq!(ids, ["ok.desktop"]);
+}
+
+#[test]
+fn apps_for_other_desktops_are_hidden() {
+    let fx = Fx::new();
+    for (id, extra) in [
+        ("a", "OnlyShowIn=GNOME;Unity;\n"),
+        ("b", "OnlyShowIn=COSMIC\n"),
+        ("c", "NotShowIn=KDE;COSMIC;\n"),
+        ("d", "NotShowIn=KDE;\n"),
+    ] {
+        fx.put(&format!("{SYS}/{id}.desktop"), &app(id, extra));
+    }
+    let hidden = |d: &XdgDirs| -> Vec<bool> { scan(d, &[]).iter().map(|a| a.hidden).collect() };
+    assert_eq!(hidden(&fx.dirs()), [true, false, true, false]);
+    let unknown = XdgDirs {
+        desktops: vec![],
+        ..fx.dirs()
+    };
+    assert_eq!(
+        hidden(&unknown),
+        [false; 4],
+        "unknown desktop: hide nothing"
+    );
+}
+
 #[test]
 fn broken_file_skipped() {
     let fx = Fx::new();
@@ -211,4 +248,30 @@ fn appimage_marker_counts_even_without_suffix() {
     let f = |n: &str| r.iter().find(|a| a.name == n).unwrap().format;
     assert_eq!(f("T"), Format::AppImage);
     assert_eq!(f("S"), Format::User);
+}
+
+#[test]
+fn installed_ids_include_hidden_and_broken_files() {
+    let f = Fx::new();
+    f.put("usr/share/applications/a.desktop", &app("A", ""));
+    f.put(
+        "usr/share/applications/kde/hidden.desktop",
+        &app("H", "Hidden=true\nNoDisplay=true\n"),
+    );
+    f.put("usr/share/applications/broken.desktop", "not a launcher");
+    f.put(
+        "home/.local/share/applications/link.desktop",
+        "[Desktop Entry]\nType=Link\nName=L\nURL=https://example.org\n",
+    );
+    let mut ids: Vec<_> = installed_ids(&f.dirs()).into_iter().collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            "a.desktop",
+            "broken.desktop",
+            "kde-hidden.desktop",
+            "link.desktop"
+        ]
+    );
 }

@@ -2,12 +2,15 @@
 
 mod app;
 pub mod config;
+mod dialog_buttons;
 mod filter_bar;
 pub mod i18n;
 mod list;
 mod manage_dialog;
 mod new_dialog;
 mod settings;
+mod switch;
+mod update_dialog;
 mod wheel;
 
 const SWITCH_TIME: std::time::Duration = std::time::Duration::from_millis(170);

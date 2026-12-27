@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! AppImage lifecycle. Files are inspected for their header and optional icon, never executed.
 use super::{
+    appimage_icon,
     entry::{Kind, NewEntry},
     error::{CoreError, Result},
     fsops::{
@@ -87,13 +88,7 @@ pub fn import(
     };
     let file_name = match o.placement {
         Placement::InPlace => None,
-        _ => {
-            let name = src
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or_else(|| CoreError::Invalid("file name".into()))?;
-            Some(appimage_file_name(name)?)
-        }
+        _ => Some(import_name(src)?),
     };
     let provisional = match &file_name {
         Some(n) => appimage_dir.join(n),
@@ -106,13 +101,7 @@ pub fn import(
     generator::render(&entry(&provisional))?;
     let target = match file_name {
         None => provisional,
-        Some(n) => {
-            let t = ensure_dir(appimage_dir, &dirs.home)?.join(n);
-            if o.overwrite_appimage == Overwrite::Never && fs::symlink_metadata(&t).is_ok() {
-                return Err(CoreError::Exists(t));
-            }
-            t
-        }
+        Some(n) => folder_target(dirs, appimage_dir, &n, o.overwrite_appimage)?,
     };
     let mut entry = entry(&target);
     // older launchers may point at a file a confirmed import replaces
@@ -130,7 +119,7 @@ pub fn import(
             }
         }
         if entry.icon.is_none() {
-            entry.icon = super::appimage_icon::save(&src_file, dirs);
+            entry.icon = appimage_icon::save(&src_file, dirs);
         }
         integration::create(dirs, &entry, o.desktop, o.menu)
     })();
@@ -146,14 +135,36 @@ pub fn import(
             }
             if o.placement != Placement::InPlace && fs::symlink_metadata(&target).is_ok() {
                 // replaced, or could not move it back: say where the AppImage is
-                return Err(CoreError::Invalid(format!(
-                    "{e}; the AppImage was kept at {}",
-                    target.display()
-                )));
+                return Err(CoreError::Kept {
+                    path: target,
+                    reason: Box::new(e),
+                });
             }
             Err(e)
         }
     }
+}
+
+fn import_name(src: &Path) -> Result<String> {
+    let name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| CoreError::Invalid("file name".into()))?;
+    appimage_file_name(name)
+}
+
+/// Creates the AppImage folder if needed; a taken name gives `Exists` unless confirmed.
+fn folder_target(
+    dirs: &XdgDirs,
+    appimage_dir: &Path,
+    name: &str,
+    ow: Overwrite,
+) -> Result<PathBuf> {
+    let t = ensure_dir(appimage_dir, &dirs.home)?.join(name);
+    if ow == Overwrite::Never && fs::symlink_metadata(&t).is_ok() {
+        return Err(CoreError::Exists(t));
+    }
+    Ok(t)
 }
 
 /// Where `import` puts the file for Move/Copy, in the canonical folder like `ensure_dir`;
@@ -187,7 +198,7 @@ fn rollback(p: Placement, src: &Path, target: &Path) {
     }
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(super) fn same_path(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,
@@ -216,6 +227,245 @@ pub fn scan_unintegrated(appimage_dir: &Path, managed: &[Managed]) -> Vec<PathBu
     out
 }
 
+/// What happens to the old file once every launcher uses the new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OldFile {
+    Keep,
+    Delete,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReplaceOptions {
+    pub placement: Placement,
+    pub make_executable: bool,
+    /// Applies to the AppImage file only.
+    pub overwrite_appimage: Overwrite,
+    pub old_file: OldFile,
+}
+
+/// Why the old file stayed although it should be deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// Outside the AppImage folder, a symlink, no AppImage (see `deletable`), or read-only.
+    ByRule,
+    /// This launcher still names it.
+    UsedBy(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    pub appimage: PathBuf,
+    pub deleted_file: Option<PathBuf>,
+    pub kept: Option<Kept>,
+}
+
+/// Where the new version goes; `fixed`: it already lies in the right place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placing {
+    pub fixed: bool,
+    pub default: Placement,
+}
+
+/// A file beside the old one or in the AppImage folder stays there. Otherwise it is
+/// moved into the folder if the old one lives there.
+pub fn placing(appimage_dir: &Path, old: &Path, new: &Path) -> Placing {
+    let inside = |p: &Path, dir: &Path| p.parent().is_some_and(|d| same_path(d, dir));
+    let fixed = inside(new, appimage_dir) || old.parent().is_some_and(|d| inside(new, d));
+    Placing {
+        fixed,
+        default: if !fixed && inside(old, appimage_dir) {
+            Placement::Move
+        } else {
+            Placement::InPlace
+        },
+    }
+}
+
+/// A symlink to `file` in the AppImage folder or in the user's command folders.
+fn link_to(dirs: &XdgDirs, appimage_dir: &Path, file: &Path) -> Option<PathBuf> {
+    let bin = [".local/bin", "bin"].map(|d| dirs.home.join(d));
+    std::iter::once(appimage_dir)
+        .chain(bin.iter().map(PathBuf::as_path))
+        .filter_map(|d| fs::read_dir(d).ok())
+        .flat_map(|rd| rd.flatten().map(|e| e.path()))
+        .find(|p| p != file && p.is_symlink() && same_path(p, file))
+}
+
+/// The first launcher or link that still uses `file`, `skip` aside.
+fn used_by(dirs: &XdgDirs, appimage_dir: &Path, file: &Path, skip: &[PathBuf]) -> Option<PathBuf> {
+    // our own launchers tell exactly which file they start
+    let others = integration::list_managed(dirs).into_iter().filter(|m| {
+        let target = m.exec_target.as_deref();
+        target.is_some_and(|t| t.is_absolute() && !same_path(t, file))
+    });
+    let skip: Vec<PathBuf> = others.map(|m| m.path).chain(skip.to_vec()).collect();
+    file.file_name()
+        .and_then(|n| integration::mentions(dirs, &n.to_string_lossy(), &skip))
+        .or_else(|| link_to(dirs, appimage_dir, file))
+}
+
+/// What the UI must know before it asks about a replacement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplaceProbe {
+    pub placing: Placing,
+    pub old_deletable: bool,
+    /// The old file is there, but the rules of `deletable` keep it.
+    pub old_stays: bool,
+    /// Moved or copied, the new file would overwrite the old one.
+    pub over_old: bool,
+}
+
+pub fn probe_replace(dirs: &XdgDirs, appimage_dir: &Path, old: &Path, new: &Path) -> ReplaceProbe {
+    let old_deletable = deletable(dirs, appimage_dir, old).is_some();
+    ReplaceProbe {
+        placing: placing(appimage_dir, old, new),
+        old_deletable,
+        old_stays: !old_deletable && fs::symlink_metadata(old).is_ok(),
+        over_old: planned_target(appimage_dir, new, Placement::Move)
+            .is_some_and(|t| same_path(&t, old)),
+    }
+}
+
+/// Puts `new` in the place of `old` and points our launchers at it. `row` are the edited
+/// entries: they get `entry` with the new target, all others only the new target.
+///
+/// The old file goes last, and only if every launcher was switched. After a failure both
+/// files are there and the call can be repeated with the reported path.
+pub fn replace(
+    dirs: &XdgDirs,
+    appimage_dir: &Path,
+    old: &Path,
+    new: &Path,
+    row: &[Managed],
+    entry: &NewEntry,
+    o: &ReplaceOptions,
+) -> Result<Replaced> {
+    let (new_file, new_meta) = open_checked(new)?;
+    if !has_magic(&new_file) {
+        return Err(CoreError::NotAppImage);
+    }
+    if fs::metadata(old).is_ok_and(|m| m.dev() == new_meta.dev() && m.ino() == new_meta.ino()) {
+        return Err(CoreError::SameFile);
+    }
+    let target = match o.placement {
+        Placement::InPlace => {
+            let canon = fs::canonicalize(new)?;
+            open_as(&canon, &new_meta)?; // the launchers must point at the checked file
+            canon
+        }
+        _ => folder_target(dirs, appimage_dir, &import_name(new)?, o.overwrite_appimage)?,
+    };
+
+    // Everything is read and rendered before a file is touched. Copies of installed apps
+    // (`source`) stay as they are: `update` would drop their translations and source.
+    let retarget = |mut e: NewEntry| {
+        e.kind = match e.kind {
+            Kind::Executable(_) => Kind::Executable(target.clone()),
+            Kind::Open(_) => Kind::Open(target.clone()),
+            Kind::AppImage(_) | Kind::Url(_) => Kind::AppImage(target.clone()),
+        };
+        generator::render(&e).map(|_| e)
+    };
+    let mut todo = Vec::new();
+    for m in integration::list_managed(dirs) {
+        let affected = m.exec_target.as_deref().is_some_and(|t| {
+            same_path(t, old) || (o.placement == Placement::Move && same_path(t, new))
+        });
+        if affected && m.source.is_none() && !row.iter().any(|r| r.path == m.path) {
+            let e = retarget(integration::load(&m)?)?;
+            todo.push((m, e));
+        }
+    }
+    // the edited row last: until it is switched, the form can repeat the whole step
+    for m in row {
+        integration::load(m)?; // still there and ours
+        todo.push((m.clone(), retarget(entry.clone())?));
+    }
+
+    match o.placement {
+        Placement::InPlace => {}
+        Placement::Move => move_into(new, &target, o.overwrite_appimage)?,
+        Placement::Copy => copy_into(new, &target, o.overwrite_appimage)?,
+    }
+    let switched = (|| {
+        if o.make_executable {
+            make_executable(&target)?;
+        }
+        // an icon taken from the old version follows the new one, a chosen icon stays
+        let auto = |e: &NewEntry| {
+            let icon = e.icon.as_deref();
+            icon.is_none_or(|i| appimage_icon::is_saved(dirs, i))
+        };
+        let icon = todo
+            .iter()
+            .any(|(_, e)| auto(e))
+            .then(|| appimage_icon::save(&new_file, dirs))
+            .flatten();
+        for (m, e) in &mut todo {
+            if icon.is_some() && auto(e) {
+                e.icon.clone_from(&icon);
+            }
+            integration::update(m, e)?;
+        }
+        for old in todo.iter().filter_map(|(m, _)| m.icon.as_deref()) {
+            appimage_icon::forget(dirs, old);
+        }
+        Ok(())
+    })();
+    if let Err(e) = switched {
+        let e: CoreError = e;
+        return Err(CoreError::Unfinished {
+            kept: target,
+            reason: Box::new(e),
+        });
+    }
+
+    let mut r = Replaced {
+        appimage: target,
+        deleted_file: None,
+        kept: None,
+    };
+    // Compared only now: after the move the old path can lead to the new file, through a
+    // linked folder or on a drive that ignores upper and lower case.
+    let is_target = match (fs::metadata(old), fs::metadata(&r.appimage)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        (_, Err(_)) => true, // the new file cannot be seen: delete nothing
+        (Err(_), _) => false,
+    };
+    if o.old_file == OldFile::Keep || is_target || fs::symlink_metadata(old).is_err() {
+        return Ok(r);
+    }
+    let done: Vec<PathBuf> = todo.into_iter().map(|(m, _)| m.path).collect();
+    match (
+        used_by(dirs, appimage_dir, old, &done),
+        deletable(dirs, appimage_dir, old),
+    ) {
+        (Some(by), _) => r.kept = Some(Kept::UsedBy(by)),
+        // everything is switched: a file that cannot be deleted is no failure
+        (None, Some(p)) if fs::remove_file(&p).is_ok() => r.deleted_file = Some(p),
+        (None, _) => r.kept = Some(Kept::ByRule),
+    }
+    Ok(r)
+}
+
+/// Saves an edited row. An AppImage without a chosen icon gets its embedded one, as at the
+/// import. A saved icon goes once no entry uses it.
+pub fn update(dirs: &XdgDirs, row: &[Managed], mut e: NewEntry) -> Result<()> {
+    if let (None, Kind::AppImage(p)) = (&e.icon, &e.kind) {
+        // a missing file must not block the edit
+        e.icon = open_checked(p)
+            .ok()
+            .and_then(|(f, _)| appimage_icon::save(&f, dirs));
+    }
+    for m in row {
+        integration::update(m, &e)?;
+    }
+    for old in row.iter().filter_map(|m| m.icon.as_deref()) {
+        appimage_icon::forget(dirs, old);
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoveScope {
     MenuOnly,
@@ -227,6 +477,20 @@ pub struct Removed {
     pub entries: Vec<PathBuf>,
     pub deleted_file: Option<PathBuf>,
     pub kept_file: Option<PathBuf>,
+    /// The file stayed because this launcher or link still uses it.
+    pub used_by: Option<PathBuf>,
+}
+
+/// The path to delete, or `None`: a symlink, a file outside appimage_dir or no longer an
+/// AppImage, or a folder that is foreign or world-writable (the import checks, repeated)
+/// is kept, not an error.
+pub fn deletable(dirs: &XdgDirs, appimage_dir: &Path, target: &Path) -> Option<PathBuf> {
+    let dir_ok = matches!((fs::metadata(appimage_dir), fs::metadata(&dirs.home)),
+        (Ok(d), Ok(h)) if d.uid() == h.uid() && d.mode() & 0o002 == 0);
+    reject_symlink(target).ok()?;
+    ensure_inside(appimage_dir, target)
+        .ok()
+        .filter(|p| dir_ok && is_appimage(p).unwrap_or(false))
 }
 
 pub fn remove(
@@ -251,6 +515,7 @@ pub fn remove(
         entries: Vec::new(),
         deleted_file: None,
         kept_file: None,
+        used_by: None,
     };
     for m in found
         .iter()
@@ -260,20 +525,14 @@ pub fn remove(
         r.entries.push(m.path.clone());
     }
     if scope == RemoveScope::Everything {
-        // A symlink, a file outside appimage_dir or no longer an AppImage, or a folder that
-        // is foreign or world-writable (the import checks, repeated) is kept, not an error.
-        let dir_ok = |home: &Path| {
-            matches!((fs::metadata(appimage_dir), fs::metadata(home)),
-                (Ok(d), Ok(h)) if d.uid() == h.uid() && d.mode() & 0o002 == 0)
-        };
-        let deletable = reject_symlink(target)
-            .ok()
-            .and_then(|_| ensure_inside(appimage_dir, target).ok())
-            .filter(|p| dir_ok(&dirs.home) && is_appimage(p).unwrap_or(false));
-        if let Some(p) = deletable {
+        let deletable = deletable(dirs, appimage_dir, target);
+        if deletable.is_some() {
+            r.used_by = used_by(dirs, appimage_dir, target, &r.entries);
+        }
+        if let Some(p) = deletable.filter(|_| r.used_by.is_none()) {
             fs::remove_file(&p)?;
             r.deleted_file = Some(p);
-        } else {
+        } else if fs::symlink_metadata(target).is_ok() {
             r.kept_file = Some(target.to_path_buf());
         }
     }

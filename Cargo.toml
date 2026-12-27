@@ -1,28 +1,28 @@
 [package]
 name = "aliadesk"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Offline shortcut manager for the COSMIC desktop"
 publish = false
 
 [dependencies]
-iced_accessibility = { git = "https://github.com/pop-os/libcosmic.git", rev = "009fb9d4138f25615122c4ccc42d025472da9cdd", version = "=0.1.0" }
+iced_accessibility = { git = "https://github.com/pop-os/libcosmic.git", rev = "ea55b4848667f4ade977f81b302cf72e6a99e9b4", version = "=0.1.0" }
 squashfs_reader = "=0.1.1"
 png = "=0.18.1"
 i18n-embed = { version = "=0.16.0", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "=0.10.1"
 rust-embed = "=8.14.0"
-tokio = { version = "=1.54.1", features = ["rt", "macros"] }
+tokio = { version = "=1.55.0", features = ["rt", "macros"] }
 freedesktop-desktop-entry = "=0.8.4"
-freedesktop-icons = { package = "cosmic-freedesktop-icons", version = "=0.4.0", git = "https://github.com/pop-os/freedesktop-icons" }
+freedesktop-icons = { package = "cosmic-freedesktop-icons", version = "=0.4.0", git = "https://github.com/pop-os/freedesktop-icons", rev = "a06777ce761ee553546df64c0f3ac09234c907e5" }
 dirs = "=7.0.0"
-thiserror = "=2.0.21"
+thiserror = "=2.0.24"
 
 [dependencies.libcosmic]
 version = "=1.0.0"
 git = "https://github.com/pop-os/libcosmic.git"
-rev = "009fb9d4138f25615122c4ccc42d025472da9cdd"
+rev = "ea55b4848667f4ade977f81b302cf72e6a99e9b4"
 default-features = false
 features = ["winit", "wgpu", "wayland", "tokio", "a11y", "dbus-config", "multi-window", "single-instance", "xdg-portal", "about"]
 
@@ -41,7 +41,7 @@ maintainer = "Sined1010 <343844815+Sined1010@users.noreply.github.com>"
 section = "utils"
 priority = "optional"
 depends = "$auto"
-extended-description = "Offline shortcut manager for the COSMIC desktop. Lists installed apps, puts shortcuts on the desktop or in the app menu and creates launchers for AppImages. No network code."
+extended-description = "Offline shortcut manager for the COSMIC desktop. Lists installed apps, puts shortcuts on the desktop, creates launchers for AppImages on the desktop and in the app menu, and switches them to newer versions found on your computer. Never connects to the internet."
 assets = [
     ["target/release/aliadesk", "usr/bin/aliadesk", "755"],
     ["resources/io.github.sined1010.AliaDesk.desktop", "usr/share/applications/io.github.sined1010.AliaDesk.desktop", "644"],

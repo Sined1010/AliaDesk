@@ -34,6 +34,9 @@ error-unsafe-rename = Ein Programmpfad darf weder % noch = enthalten. Bitte Date
 error-not-appimage = Die Datei ist kein AppImage.
 error-invalid = Der Eintrag ist ungültig.
 error-invalid-detail = Der Eintrag ist ungültig: { $detail }
+error-same-file = Das ist dieselbe Datei.
+error-unfinished = Nicht alle Verknüpfungen wurden umgestellt. Die neue Version liegt unter { $path }. Bitte noch einmal speichern. Grund: { $reason }
+error-kept = Das hat nicht geklappt. Deine Datei liegt jetzt unter { $path }. Grund: { $reason }
 error-desktop-unavailable = Der Desktop-Ordner ist nicht verfügbar.
 error-io = Datei konnte nicht gelesen oder geschrieben werden: { $reason }
 new-button = + Neu / AppImage
@@ -53,6 +56,9 @@ pick-title = Auswählen
 pick-file = Datei wählen …
 pick-folder = Ordner wählen …
 pick-failed = Die Dateiauswahl ist nicht verfügbar.
+drop-one-only = Bitte genau eine Datei oder einen Ordner auf das Fenster ziehen.
+drop-not-local = Das ist keine Datei auf diesem Rechner, oder sie ist nicht erreichbar.
+drop-launcher = Das ist schon eine fertige Verknüpfung. Bitte das Programm oder die Datei selbst ziehen.
 reset = Zurücksetzen
 url = Adresse
 url-placeholder = https://
@@ -95,15 +101,60 @@ remove = Entfernen
 remove-title = „{ $name }“ entfernen?
 remove-body = Der App-Menü-Eintrag und die Desktop-Verknüpfung von AliaDesk werden gelöscht. Das Ziel selbst bleibt unverändert.
 remove-appimage-body =
-    Betroffen sind alle AliaDesk-Einträge, die auf diese AppImage-Datei zeigen: { $path }
-    „Nur App-Menü-Eintrag entfernen“ löscht ihre App-Menü-Einträge. „Alles entfernen“ löscht auch ihre Desktop-Verknüpfungen und die Datei, sofern sie im AppImage-Ordner liegt.
+    Betroffen sind alle Einträge, die AliaDesk für diese AppImage angelegt hat: { $path }
+    „Nur App-Menü-Eintrag entfernen“ löscht ihre App-Menü-Einträge. „Alles entfernen“ löscht auch ihre Desktop-Verknüpfungen und die Datei, sofern sie im AppImage-Ordner liegt und nichts anderes sie benutzt.
 remove-menu-only = Nur App-Menü-Eintrag entfernen
 remove-everything = Alles entfernen
 remove-everything-title = Alles entfernen?
 remove-everything-body =
-    Alle AliaDesk-Einträge (App-Menü und Desktop), die auf diese Datei zeigen, werden gelöscht: { $path }
-    Die Datei selbst wird nur gelöscht, wenn sie im AppImage-Ordner liegt. Sonst bleibt sie erhalten.
+    Alle Einträge (App-Menü und Desktop), die AliaDesk für diese AppImage angelegt hat, werden gelöscht: { $path }
+    Die Datei selbst wird nur gelöscht, wenn sie im AppImage-Ordner liegt und nichts anderes sie benutzt, etwa der Autostart. Sonst bleibt sie erhalten.
 kept-file = Datei wurde behalten: { $path }
+kept-file-used = Datei wurde behalten: { $path }. Sie wird noch benutzt von: { $by }
+pick-new-version = Neue Version wählen …
+replace-title = „{ $name }“ aktualisieren?
+replace-old = Alte Datei: { $path }
+replace-new = Neue Datei: { $path }
+replace-moves = Sie wird in den AppImage-Ordner verschoben und, falls nötig, ausführbar gemacht.
+replace-makes-executable = Sie bleibt an ihrem Ort und wird, falls nötig, ausführbar gemacht.
+replace-running = Wird aktualisiert …
+replace-unchecked = AliaDesk prüft nicht, woher die neue Datei stammt und ob sie startet.
+replace-question = Soll die alte Version danach gelöscht werden? Gelöscht wird endgültig.
+replace-stays = Die alte Datei bleibt liegen, denn AliaDesk löscht nur echte AppImages in einem AppImage-Ordner, in den nicht jeder schreiben darf.
+replace-keep = Alte behalten
+replace-delete = Alte löschen
+replace-confirm = Aktualisieren
+replace-kept = Die alte Datei wurde behalten.
+replace-kept-used = Die alte Datei wurde behalten, weil sie noch benutzt wird von: { $path }
+update-found = Neue Version { $version } gefunden: { $path }
+update-found-unversioned = Andere Datei gleichen Namens gefunden, vermutlich neuer: { $path }
+notices-updates =
+    { $count ->
+        [one] 1 neue Version
+       *[other] { $count } neue Versionen
+    }
+notices-open = aufgeklappt
+notices-closed = zugeklappt
+target-missing = Nicht gefunden: { $path }
+app-not-installed = App nicht gefunden, vermutlich deinstalliert
+notices-problems =
+    { $count ->
+        [one] 1 defekte Verknüpfung
+       *[other] { $count } defekte Verknüpfungen
+    }
+copy-outdated = Die Desktop-Verknüpfung startet die App anders, als sie es selbst vorsieht. „Erneuern“ gleicht sie an und überschreibt eigene Änderungen.
+copy-refresh = Erneuern
+notices-outdated =
+    { $count ->
+        [one] 1 veraltete Verknüpfung
+       *[other] { $count } veraltete Verknüpfungen
+    }
+remove-missing-target = Das Ziel wurde nicht gefunden. Liegt es auf einem Laufwerk, das gerade nicht verbunden ist?
+remove-not-installed = Die App wurde nicht gefunden. Liegt sie auf einem Laufwerk, das gerade nicht verbunden ist?
+update-search = Beim Start nach neuen AppImage-Versionen suchen
+download-dir = Zusätzlich durchsuchter Ordner: { $path }
+setting-not-stored = Die Einstellung konnte nicht gespeichert werden. Sie gilt nur, bis AliaDesk geschlossen wird.
+download-dir-none = Kein Download-Ordner eingerichtet
 appimage-dir = AppImage-Ordner
 appimage-dir-default = ~/Applications (Standard)
 appimage-dir-refused = Dieser Ordner geht nicht als AppImage-Ordner. Bitte weder / noch den persönlichen Ordner noch einen Ordner darüber wählen.

@@ -30,7 +30,7 @@ jobs:
             exit 1
           fi
       - run: cargo test --locked
-      - run: cargo install --locked cargo-deny@0.22.2
+      - run: cargo install --locked cargo-deny@0.22.3
       - run: cargo deny check
       - run: cargo install --locked cargo-deb@3.8.0
       - run: cargo deb --locked
@@ -60,6 +60,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS
+          # the tag must still point at the commit this package was built from
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"
+          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::$GITHUB_REF_NAME points at $tag_sha, this package was built from $GITHUB_SHA"
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" ./*.deb SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \

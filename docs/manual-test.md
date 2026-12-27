@@ -25,7 +25,7 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 6. **Entfernen (a):** Mülleimer klicken. Der Dialog zeigt den Pfad der AppImage-Datei. **„Nur App-Menü-Eintrag entfernen“** wählen. Der Menüeintrag ist weg, Desktop-Verknüpfung und Datei bleiben.
 7. Mülleimer auf der jetzt reinen Desktop-Zeile klicken. Option (a) wird nicht mehr angeboten.
 8. **Entfernen (b):** **„Alles entfernen“** wählen. Die Rückfrage zeigt den **genauen Pfad**. Bestätigen. Verknüpfung und `~/Applications/Foo.AppImage` sind weg.
-9. **(b) mit Datei außerhalb des Ordners:** Erneut importieren, diesmal mit **„Am Ort lassen“**. Dann „Alles entfernen“ und bestätigen. Die Einträge sind weg, eine Meldung zeigt „Datei wurde behalten: <dein Home>/Downloads/Foo.AppImage“ mit vollem Pfad, und die Datei ist noch da.
+9. **(b) mit Datei außerhalb des Ordners:** Erneut importieren, diesmal mit **„Am Ort lassen“**. Dann „Alles entfernen“ und bestätigen. Die Einträge sind weg, eine Meldung zeigt „Datei wurde behalten: <dein Home>/Downloads/Foo.AppImage“ mit vollem Pfad, und die Datei ist noch da. Danach mit „Verschieben“ importieren und einen Verweis anlegen: `ln -s ~/Applications/Foo.AppImage ~/.local/bin/foo-test`. „Alles entfernen“ behält die Datei, und die Meldung nennt den Verweis. Den Verweis wieder löschen.
 10. **Überschreiben:** Zweimal mit „kopieren“ importieren. Beim zweiten Mal kommt **„Datei überschreiben?“** mit dem genauen Pfad.
     - „Abbrechen“ bringt dich zurück ins Formular.
     - „Speichern“ und danach „Überschreiben“ legt einen zweiten Eintrag `aliadesk-foo-2` an.
@@ -53,11 +53,11 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 ## Installierte Apps und Einstellungen
 
 21. **Installierte App:** Bei z. B. Firefox den Schalter „Auf Desktop“ einschalten. Auf dem Schreibtisch erscheint eine Kopie mit dem Namen der App. Ausschalten, und die Kopie ist weg. Das Original in `/usr/share/applications` bleibt unberührt.
-    - Die Maus nach dem Klick stillhalten. Der Schalter gleitet bis zum Ende. Bei einem Fehler kehrt er zum ursprünglichen Stand zurück.
+    - Die Maus nach dem Klick stillhalten. Der Schalter gleitet bis zum Ende, die anderen Zeilen und Knöpfe flackern nicht. Bei einem Fehler kehrt er zum ursprünglichen Stand zurück.
     - **Fremde Datei im Weg** – Nur im getrennten Testprofil eine neue Datei mit dem Namen des Starters anlegen, etwa mit `(set -C && echo fremd > ~/Schreibtisch/firefox.desktop)`. Falls das Anlegen fehlschlägt, abbrechen und die vorhandene Datei unberührt lassen. Den Schalter einschalten. Die Meldung „Datei existiert bereits“ zeigt den Pfad. Die Datei enthält weiterhin `fremd`. Danach nur die selbst angelegte Testdatei entfernen.
 22. **Suche und Filter:**
     - Schnell zwischen mehreren Filtern wechseln. Sieben gleich breite Felder bleiben sichtbar. Alle Symbole bleiben sichtbar. Nur die aktive Auswahl zeigt zusätzlich den Namen und die Akzentfarbe. Die kurze Überblendung muss beim letzten Filter enden. Bei hellem und dunklem Design, schmalem und breitem Fenster, auf Deutsch und Englisch prüfen. Auch mit Tab und Pfeiltasten testen.
-    - Fenster bis auf 360 Pixel verkleinern und wieder vergrößern. Auch bei eigenen und versteckten Apps mit langen Namen ohne Leerzeichen dürfen sich Texte und Bedienelemente nicht überdecken. Bearbeiten, Entfernen und „Auf Desktop“ müssen erreichbar bleiben.
+    - Fenster bis auf 360 Pixel verkleinern und wieder vergrößern. Auch bei eigenen und versteckten Apps mit langen Namen ohne Leerzeichen dürfen sich Texte und Bedienelemente nicht überdecken. Bearbeiten, Entfernen und „Auf Desktop“ müssen erreichbar bleiben. In den Fragen „… entfernen?“ und „… aktualisieren?“ einer AppImage stehen die drei Knöpfe dann untereinander, keiner ist abgeschnitten.
     - Bei mehr als 50 Apps die Fensterbreite so ändern, dass eine Beschreibung umbricht. Auch direkt danach und beim Neuladen mitten in der Liste müssen die Zeilen ohne Lücken oder Überschneidungen aufeinander folgen.
     - Mit Mausrad und Touchpad bis ans Ende und zurück scrollen. Unten auf wenige Treffer filtern, Suche leeren und Fensterbreite ändern. Namen, Symbole und Schalter müssen zusammenpassen. Auch bei langen Beschreibungen auf leere oder überlappende Zeilen achten.
     - Tippen filtert sofort nach Name und Beschreibung.
@@ -67,7 +67,34 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
     - Der AppImage-Ordner zeigt „~/Applications (Standard)“. Einen anderen Ordner wählen: Er bleibt nach einem Neustart erhalten.
     - Wählst du `/`, `/home` oder deinen Home-Ordner, erscheint eine Warnung, und der Ordner wird nicht übernommen.
     - **„Standard wiederherstellen“** setzt den Ordner wieder auf `~/Applications`.
-    - **„Versteckte Apps anzeigen“** blendet Apps mit dem Hinweis „versteckt“ ein und bleibt nach einem Neustart erhalten.
+    - **„Versteckte Apps anzeigen“** blendet Apps mit dem Hinweis „versteckt“ ein und bleibt nach einem Neustart erhalten. Dazu gehören auch Apps nur für andere Desktops, etwa die GNOME-Hilfe.
     - Eine noch nicht eingebundene AppImage in den Ordner legen und **„AppImages im Ordner suchen“** klicken. Sie wird aufgelistet. **„Integrieren“** öffnet das Formular mit „Am Ort lassen“.
+
+## Neue Version einer AppImage
+
+Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner verschieben“ und mit Menü und Desktop importieren. Eine Kopie davon als `Foo-1.3.AppImage` nach `~/Downloads` legen. Frisch abgelegte Dateien bietet AliaDesk erst nach zehn Sekunden an, danach neu einlesen.
+
+24. **Suche beim Start:** AliaDesk neu starten. Über der Liste steht eine Zeile **„1 neue Version“**. Ein Klick klappt sie auf: App, voller Pfad und „Aktualisieren“. Noch ein Klick, Esc oder ein Klick auf einen Filter klappt sie zu. Die App-Liste bleibt dabei vollständig.
+25. **Abbrechen:** „Aktualisieren“ klicken. Die Frage nennt alte und neue Datei und sagt, dass die neue in den AppImage-Ordner verschoben wird. Mit „Abbrechen“ und beim zweiten Mal mit Esc schließen. Nichts hat sich geändert.
+26. **Alte behalten:** „Aktualisieren“ → „Alte behalten“. Beide Dateien liegen in `~/Applications`, der Hinweis ist weg, und die App startet aus Menü und Desktop. Hat AliaDesk das Symbol aus der alten Version geholt, zeigen Liste, Menü und Desktop jetzt das der neuen. Ein selbst gewähltes Symbol bleibt.
+26a. **Symbol zurücksetzen:** Bei einer AppImage mit eigenem Bild über den Stift ein anderes Symbol wählen und speichern. Dann im Formular beim Symbol „Zurücksetzen“ und speichern. Liste, Menü und Desktop zeigen wieder das Symbol aus der AppImage.
+27. **Alte löschen über den Stift:** `Foo-1.4.AppImage` nach `~/Downloads` legen. Stift → **„Neue Version wählen …“** → Datei wählen, Namen ändern, Speichern. „Abbrechen“ führt zurück ins Formular, die Änderung ist noch da. Noch einmal speichern und „Alte löschen“ wählen. `Foo-1.3.AppImage` ist weg, `Foo-1.2.AppImage` noch da.
+28. **Alte wird noch benutzt:** Vor dem Löschen einen Verweis anlegen, etwa `ln -s ~/Applications/Foo-1.4.AppImage ~/.local/bin/foo-test`. Danach auf 1.5 aktualisieren und „Alte löschen“ wählen. Die Meldung nennt den Verweis, und die Datei bleibt. Den Verweis wieder entfernen.
+29. **Gleicher Name:** Eine AppImage ohne Nummer im Namen einrichten, dann über den Stift eine andere Datei mit demselben Namen wählen und verschieben. Es kommt die Frage zum Überschreiben, keine zweite Frage zur alten Datei.
+30. **Einstellungen:** Die Suche ausschalten. Hinweise verschwinden sofort und bleiben nach einem Neustart weg. Wieder einschalten, einen anderen Ordner wählen und dort eine neuere Version ablegen. Sie wird nach „Neu einlesen“ gefunden.
+
+## Kaputte Starter und Tastatur
+
+31. **Ziel fehlt:** Eine Verknüpfung auf eine Testdatei anlegen, die Datei umbenennen und neu einlesen. Über der Liste steht „1 defekte Verknüpfung“, aufgeklappt mit „Entfernen“. Die Zeile der App zeigt „Nicht gefunden“ mit Pfad. Der Mülleimer fragt nach einem nicht verbundenen Laufwerk.
+32. **App deinstalliert:** Eine entbehrliche App auf den Desktop legen, sie deinstallieren und neu einlesen. Die Zeile bleibt mit „App nicht gefunden, vermutlich deinstalliert“, hat einen Mülleimer und keinen Stift.
+
+32a. **Veraltete Verknüpfung:** Eine App auf den Desktop legen. In der Kopie auf dem Schreibtisch die Zeile `Exec=` in einem Texteditor ändern, speichern und neu einlesen. Über der Liste steht „1 veraltete Verknüpfung“. „Erneuern“ stellt die Zeile wieder her, der Hinweis verschwindet.
+33. **Strg+N** öffnet das Formular für eine neue Verknüpfung, auch wenn das Suchfeld aktiv ist. Bei offenem, halb ausgefülltem Formular ändert Strg+N nichts.
+
+34. **Datei aufs Fenster ziehen**, jeweils aus COSMIC Dateien:
+    - Eine AppImage, ein ausführbares Skript, eine PDF mit Leerzeichen und Umlaut im Namen und ein Ordner: Das Formular öffnet sich mit passender Art, Pfad und Namen. „Abbrechen“ legt nichts an, und die gezogene Datei bleibt, wo sie ist.
+    - Zwei Dateien auf einmal und eine `.desktop`-Datei: nur ein Hinweis.
+    - Bei offenem Formular ziehen: Das Formular bleibt unverändert.
+    - Danach scrollen, filtern und einen Schalter betätigen. Alles reagiert wie vorher.
 
 **Am Ende** alle Testeinträge mit AliaDesk entfernen und prüfen, dass in `~/Schreibtisch` und `~/.local/share/applications` keine `aliadesk-*`-Dateien übrig sind.

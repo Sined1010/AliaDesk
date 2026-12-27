@@ -150,6 +150,46 @@ pub fn list_managed(dirs: &XdgDirs) -> Vec<Managed> {
     out
 }
 
+/// The program, file or folder of an own entry does not exist. A folder that cannot be read
+/// and a target that is no path (web link, program with arguments) never count.
+pub fn target_missing(m: &Managed) -> bool {
+    m.source.is_none()
+        && m.exec_target.as_deref().is_some_and(|t| {
+            t.is_absolute()
+                && fs::metadata(t).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+}
+
+/// The first launcher (app folders, autostart and desktop, foreign ones included) that names
+/// this file, `skip` aside. Compares the raw text without quoting, so one hit too many is
+/// possible, but `LM-App` is not `App`.
+pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
+    let plain = |s: &str| s.replace("\\s", " ").replace(['\\', '"', '%'], "");
+    let name = plain(file_name);
+    let part_of_name = |c: char| c.is_alphanumeric() || "-_.".contains(c);
+    let names = |text: &str| {
+        text.match_indices(&name)
+            .any(|(i, _)| !text[..i].ends_with(part_of_name))
+    };
+    let mut files = Vec::new();
+    let autostart = dirs.config_home.join("autostart");
+    for dir in dirs.app_dirs().iter().chain([&autostart]) {
+        super::scanner::collect(dir, &mut files);
+    }
+    // top level only: the desktop can be the home folder
+    if let Some(rd) = dirs.desktop.as_ref().and_then(|d| fs::read_dir(d).ok()) {
+        files.extend(
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "desktop") && p.is_file()),
+        );
+    }
+    files.sort();
+    files.into_iter().find(|p| {
+        !skip.contains(p) && fs::read(p).is_ok_and(|b| names(&plain(&String::from_utf8_lossy(&b))))
+    })
+}
+
 /// Never replaces an existing file: a foreign file of the same name gives `Exists`.
 pub fn link_app(dirs: &XdgDirs, app: &AppEntry) -> Result<PathBuf> {
     let DesktopStatus::Ready(d) = desktop_status(dirs) else {
@@ -165,6 +205,25 @@ pub fn link_app(dirs: &XdgDirs, app: &AppEntry) -> Result<PathBuf> {
         Overwrite::Never,
     )?;
     Ok(target)
+}
+
+/// The desktop copy starts the app in another way than its launcher does now, usually since
+/// an update. Names, translations and icons do not count.
+pub fn outdated(app: &AppEntry, copy: &Managed) -> bool {
+    let start = |d: &DesktopEntry| {
+        let keys = [d.exec(), d.try_exec(), d.path()];
+        (keys.map(|k| k.map(str::to_owned)), d.terminal())
+    };
+    match (parse(&app.path), parse(&copy.path)) {
+        (Ok(now), Ok(then)) => start(&now) != start(&then),
+        _ => false,
+    }
+}
+
+/// Writes the desktop copy of an app anew, in one step.
+pub fn refresh_copy(app: &AppEntry, copy: &Managed) -> Result<()> {
+    let text = render_copy(&fs::read_to_string(&app.path)?, &app.id)?;
+    overwrite(copy, &text)
 }
 
 pub fn unlink_app(dirs: &XdgDirs, app_id: &str) -> Result<()> {
@@ -265,11 +324,15 @@ pub fn copy_to_desktop(dirs: &XdgDirs, menu: &Managed) -> Result<PathBuf> {
 }
 
 pub fn update(m: &Managed, e: &NewEntry) -> Result<()> {
+    overwrite(m, &render(e)?)
+}
+
+/// Only a file that is still ours is replaced.
+fn overwrite(m: &Managed, text: &str) -> Result<()> {
     reject_symlink(&m.path)?;
     if !is_managed(&m.path) {
         return Err(CoreError::NotManaged(m.path.clone()));
     }
-    let text = render(e)?;
     write_atomic(
         &m.path,
         text.as_bytes(),

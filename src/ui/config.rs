@@ -10,4 +10,16 @@ pub struct Config {
     pub appimage_dir: Option<PathBuf>,
     pub show_hidden: bool,
     pub filter: String,
+    /// Negative, so that the search is on without a stored value (also after 0.1.0).
+    pub skip_update_search: bool,
+    /// `None`: the system's download folder.
+    pub download_dir: Option<PathBuf>,
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn update_search_is_on_by_default() {
+        assert!(!super::Config::default().skip_update_search);
+    }
 }

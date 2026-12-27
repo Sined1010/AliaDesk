@@ -27,9 +27,11 @@ impl Fx {
         XdgDirs {
             home: self.p("home"),
             data_home: self.p("home/.local/share"),
+            config_home: self.p("home/.config"),
             data_dirs: vec![],
             extra_app_dirs: vec![],
             desktop: Some(self.p("home/Desktop")),
+            desktops: vec![],
         }
     }
     fn app(&self, id: &str) -> AppEntry {
@@ -108,6 +110,40 @@ fn desktop_status_tolerates_stale_probe() {
         DesktopStatus::Ready(_)
     ));
     assert!(!stale.exists());
+}
+
+/// An app update can change how the app starts; the copy on the desktop does not know that.
+#[test]
+fn an_outdated_desktop_copy_is_found_and_renewed() {
+    let f = Fx::new();
+    let app = f.app("foo.desktop");
+    let write = |exec: &str, extra: &str| {
+        let text = format!("[Desktop Entry]\nType=Application\nName=Foo\nExec={exec}\n{extra}");
+        fs::write(&app.path, text).unwrap();
+    };
+    write("/opt/foo-1/foo %U", "Name[de]=Fuh\n");
+    link_app(&f.dirs(), &app).unwrap();
+    let copy = || list_managed(&f.dirs()).remove(0);
+    assert!(!outdated(&app, &copy()), "just made");
+    write("/opt/foo-1/foo %U", "Name[de]=Neu\nIcon=new\n");
+    assert!(!outdated(&app, &copy()), "starts the same way");
+    write("/opt/foo-1/foo %U", "Path=/opt\n");
+    assert!(outdated(&app, &copy()), "other working folder");
+    write("/opt/foo-2/foo %U", "");
+    assert!(outdated(&app, &copy()));
+
+    refresh_copy(&app, &copy()).unwrap();
+    assert!(!outdated(&app, &copy()));
+    let text = fs::read_to_string(copy().path).unwrap();
+    assert!(text.contains("Exec=/opt/foo-2/foo %U"), "{text}");
+    assert_eq!(copy().source.as_deref(), Some("foo.desktop"));
+    assert_eq!(mode(&copy().path), 0o755);
+
+    // no longer ours: never overwritten
+    let old = copy();
+    fs::write(&old.path, "[Desktop Entry]\nName=Mine\n").unwrap();
+    assert!(refresh_copy(&app, &old).is_err());
+    assert!(fs::read_to_string(&old.path).unwrap().contains("Mine"));
 }
 
 #[test]
@@ -387,4 +423,51 @@ fn load_roundtrips_special_chars() {
         update(&m, &e).unwrap();
         assert_eq!(load(&m).unwrap(), e, "{k:?} after update");
     }
+}
+
+fn managed_of(f: &Fx, kind: Kind) -> Managed {
+    let p = create(&f.dirs(), &entry(kind), true, false).unwrap();
+    let all = list_managed(&f.dirs());
+    all.into_iter().find(|m| m.path == p[0]).unwrap()
+}
+
+#[test]
+fn missing_file_folder_and_program_are_reported() {
+    let f = Fx::new();
+    let file = f.p("home/a.txt");
+    fs::write(&file, "x").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    let dir = f.p("home/docs");
+    fs::create_dir(&dir).unwrap();
+    let all = [
+        managed_of(&f, Kind::Open(file.clone())),
+        managed_of(&f, Kind::Open(dir.clone())),
+        managed_of(&f, Kind::Executable(file.clone())),
+    ];
+    assert!(all.iter().all(|m| !target_missing(m)));
+    fs::remove_file(&file).unwrap();
+    fs::remove_dir(&dir).unwrap();
+    assert!(all.iter().all(target_missing));
+}
+
+#[test]
+fn web_links_are_never_missing() {
+    let f = Fx::new();
+    let m = managed_of(&f, Kind::Url("https://example.org/a".into()));
+    assert!(!target_missing(&m), "{:?}", m.exec_target);
+}
+
+/// Only "does not exist" counts, not "cannot look".
+#[test]
+fn unreadable_folder_is_not_missing() {
+    let f = Fx::new();
+    let dir = f.p("home/locked");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.txt"), "x").unwrap();
+    let m = managed_of(&f, Kind::Open(dir.join("a.txt")));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let root = fs::read_dir(&dir).is_ok();
+    let missing = target_missing(&m);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(root || !missing);
 }

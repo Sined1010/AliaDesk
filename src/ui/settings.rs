@@ -27,12 +27,14 @@ pub fn appimage_dir(configured: Option<&Path>, home: &Path) -> PathBuf {
 }
 
 /// `dir_rejected`: the stored folder is not allowed and the default applies.
-/// `scan` is `None` until the user ran a scan; `dir_error` is a refused folder pick.
+/// `scan` is `None` until the user ran a scan; `dir_error` is a refused folder pick;
+/// `system_downloads` is the folder used while none is chosen.
 pub fn view<'a>(
     config: &'a Config,
     dir_rejected: bool,
     scan: Option<&'a [PathBuf]>,
     dir_error: Option<&str>,
+    system_downloads: Option<&Path>,
     busy: bool,
 ) -> Element<'a, Message> {
     let space = cosmic::theme::spacing();
@@ -73,7 +75,28 @@ pub fn view<'a>(
         .push_maybe(config.appimage_dir.is_some().then(|| {
             widget::button::standard(fl!("appimage-dir-reset")).on_press(Message::ResetAppImageDir)
         }));
-    widget::column::with_capacity(10)
+    let downloads = (!config.skip_update_search).then(|| {
+        let dir = config.download_dir.as_deref().or(system_downloads);
+        let text = dir.map_or_else(
+            || fl!("download-dir-none"),
+            |d| fl!("download-dir", path = d.display().to_string()),
+        );
+        let buttons = widget::row::with_capacity(2)
+            .spacing(space.space_xxs)
+            .push(
+                widget::button::standard(fl!("pick-folder"))
+                    .on_press(Message::PickFile(PickTarget::DownloadDir)),
+            )
+            .push_maybe(config.download_dir.is_some().then(|| {
+                widget::button::standard(fl!("appimage-dir-reset"))
+                    .on_press(Message::SetDownloadDir(None))
+            }));
+        widget::column::with_capacity(2)
+            .spacing(space.space_xs)
+            .push(widget::text::body(text))
+            .push(buttons)
+    });
+    widget::column::with_capacity(12)
         .spacing(space.space_s)
         .push(widget::text::heading(fl!("appimage-dir")))
         .push(widget::text::body(dir))
@@ -87,6 +110,14 @@ pub fn view<'a>(
                 .label(fl!("show-hidden"))
                 .on_toggle(Message::SetShowHidden),
         )
+        .push(
+            widget::toggler(!config.skip_update_search)
+                .duration(super::SWITCH_TIME)
+                .spacing(8)
+                .label(fl!("update-search"))
+                .on_toggle(Message::SetUpdateSearch),
+        )
+        .push_maybe(downloads)
         .push(widget::button::standard(fl!("scan")).on_press(Message::ScanAppImages))
         .push_maybe(found.map(|f: Element<'a, Message>| f))
         .push(widget::button::text(fl!("about")).on_press(Message::ShowAbout))
