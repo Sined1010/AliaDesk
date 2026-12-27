@@ -142,7 +142,7 @@ notices-problems =
         [one] 1 defekte Verknüpfung
        *[other] { $count } defekte Verknüpfungen
     }
-copy-outdated = Die App startet inzwischen anders, die Desktop-Verknüpfung ist noch die alte
+copy-outdated = Die Desktop-Verknüpfung startet die App anders, als sie es selbst vorsieht. „Erneuern“ gleicht sie an und überschreibt eigene Änderungen.
 copy-refresh = Erneuern
 notices-outdated =
     { $count ->

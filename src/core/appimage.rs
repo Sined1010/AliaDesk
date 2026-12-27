@@ -293,8 +293,14 @@ fn link_to(dirs: &XdgDirs, appimage_dir: &Path, file: &Path) -> Option<PathBuf> 
 
 /// The first launcher or link that still uses `file`, `skip` aside.
 fn used_by(dirs: &XdgDirs, appimage_dir: &Path, file: &Path, skip: &[PathBuf]) -> Option<PathBuf> {
+    // our own launchers tell exactly which file they start
+    let others = integration::list_managed(dirs).into_iter().filter(|m| {
+        let target = m.exec_target.as_deref();
+        target.is_some_and(|t| t.is_absolute() && !same_path(t, file))
+    });
+    let skip: Vec<PathBuf> = others.map(|m| m.path).chain(skip.to_vec()).collect();
     file.file_name()
-        .and_then(|n| integration::mentions(dirs, &n.to_string_lossy(), skip))
+        .and_then(|n| integration::mentions(dirs, &n.to_string_lossy(), &skip))
         .or_else(|| link_to(dirs, appimage_dir, file))
 }
 

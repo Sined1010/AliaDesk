@@ -142,7 +142,7 @@ notices-problems =
         [one] 1 broken shortcut
        *[other] { $count } broken shortcuts
     }
-copy-outdated = The app starts in another way now, the desktop shortcut is still the old one
+copy-outdated = The desktop shortcut starts the app in another way than its own launcher. “Renew” aligns it and overwrites changes of your own.
 copy-refresh = Renew
 notices-outdated =
     { $count ->

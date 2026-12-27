@@ -51,7 +51,7 @@ pub fn matches(
     filter: Filter,
     show_hidden: bool,
 ) -> bool {
-    if app.hidden && !show_hidden {
+    if app.hidden && !show_hidden && !on_desktop {
         return false;
     }
     let by_filter = match filter {
@@ -142,8 +142,10 @@ mod tests {
     #[test]
     fn hidden_only_with_show_hidden() {
         let h = app("Hidden", None, Format::System, true);
-        assert!(!matches(&h, true, true, "", Filter::All, false));
-        assert!(!matches(&h, true, true, "", Filter::OnDesktop, false));
+        assert!(!matches(&h, false, true, "", Filter::All, false));
+        // its shortcut is there to see, so the switch to remove it has to be, too
+        assert!(matches(&h, true, true, "", Filter::All, false));
+        assert!(matches(&h, true, true, "", Filter::OnDesktop, false));
         assert!(matches(&h, true, true, "", Filter::All, true));
         assert!(matches(&h, true, true, "hid", Filter::System, true));
     }

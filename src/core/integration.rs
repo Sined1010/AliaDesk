@@ -162,10 +162,15 @@ pub fn target_missing(m: &Managed) -> bool {
 
 /// The first launcher (app folders, autostart and desktop, foreign ones included) that names
 /// this file, `skip` aside. Compares the raw text without quoting, so one hit too many is
-/// possible.
+/// possible, but `LM-App` is not `App`.
 pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
     let plain = |s: &str| s.replace("\\s", " ").replace(['\\', '"', '%'], "");
     let name = plain(file_name);
+    let part_of_name = |c: char| c.is_alphanumeric() || "-_.".contains(c);
+    let names = |text: &str| {
+        text.match_indices(&name)
+            .any(|(i, _)| !text[..i].ends_with(part_of_name))
+    };
     let mut files = Vec::new();
     let autostart = dirs.config_home.join("autostart");
     for dir in dirs.app_dirs().iter().chain([&autostart]) {
@@ -181,8 +186,7 @@ pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<Pat
     }
     files.sort();
     files.into_iter().find(|p| {
-        !skip.contains(p)
-            && fs::read(p).is_ok_and(|b| plain(&String::from_utf8_lossy(&b)).contains(&name))
+        !skip.contains(p) && fs::read(p).is_ok_and(|b| names(&plain(&String::from_utf8_lossy(&b))))
     })
 }
 

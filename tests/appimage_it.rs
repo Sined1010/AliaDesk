@@ -330,6 +330,45 @@ fn remove_everything_keeps_a_file_that_is_still_used() {
     }
 }
 
+/// A longer name, or a file of the same name elsewhere, is another app.
+#[test]
+fn remove_everything_is_not_fooled_by_similar_names() {
+    for case in [
+        "own, longer name",
+        "own, other folder",
+        "foreign, longer name",
+    ] {
+        let f = Fx::new();
+        let src = f.image("dl/Studio.AppImage");
+        let app = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move)).unwrap();
+        let mut o = opts(Placement::InPlace);
+        o.name = "Other".into();
+        match case {
+            "own, longer name" => {
+                let other = f.image("dl/LM-Studio.AppImage");
+                import(&f.dirs(), &f.ai_dir(), &other, &o).unwrap();
+            }
+            "own, other folder" => {
+                let other = f.image("else/Studio.AppImage");
+                import(&f.dirs(), &f.ai_dir(), &other, &o).unwrap();
+            }
+            _ => {
+                let p = f.p("home/.local/share/applications/x.desktop");
+                fs::write(&p, "[Desktop Entry]\nExec=/opt/LM-Studio.AppImage\n").unwrap();
+            }
+        }
+        let out = remove(
+            &f.dirs(),
+            &f.ai_dir(),
+            &app.appimage,
+            RemoveScope::Everything,
+        )
+        .unwrap();
+        assert_eq!((out.kept_file, out.used_by), (None, None), "{case}");
+        assert!(!app.appimage.exists(), "{case}");
+    }
+}
+
 #[test]
 fn remove_everything_keeps_symlink() {
     let f = Fx::new();
@@ -1091,7 +1130,7 @@ fn replace_stopped_halfway_can_be_repeated() {
 
 #[test]
 fn replace_keeps_a_chosen_icon() {
-    let u = Upd::new();
+    let u = Upd::with_icons(&with_icon(), &with_other_icon());
     let icon = u.f.p("home/my.png").display().to_string();
     fs::write(&icon, "x").unwrap();
     let mut e = load(&u.row()[0]).unwrap();
