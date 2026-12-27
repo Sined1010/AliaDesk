@@ -142,10 +142,18 @@ notices-problems =
         [one] 1 defekte Verknüpfung
        *[other] { $count } defekte Verknüpfungen
     }
+copy-outdated = Die App startet inzwischen anders, die Desktop-Verknüpfung ist noch die alte
+copy-refresh = Erneuern
+notices-outdated =
+    { $count ->
+        [one] 1 veraltete Verknüpfung
+       *[other] { $count } veraltete Verknüpfungen
+    }
 remove-missing-target = Das Ziel wurde nicht gefunden. Liegt es auf einem Laufwerk, das gerade nicht verbunden ist?
 remove-not-installed = Die App wurde nicht gefunden. Liegt sie auf einem Laufwerk, das gerade nicht verbunden ist?
 update-search = Beim Start nach neuen AppImage-Versionen suchen
 download-dir = Zusätzlich durchsuchter Ordner: { $path }
+setting-not-stored = Die Einstellung konnte nicht gespeichert werden. Sie gilt nur, bis AliaDesk geschlossen wird.
 download-dir-none = Kein Download-Ordner eingerichtet
 appimage-dir = AppImage-Ordner
 appimage-dir-default = ~/Applications (Standard)

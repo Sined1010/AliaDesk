@@ -25,7 +25,7 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 6. **Entfernen (a):** Mülleimer klicken. Der Dialog zeigt den Pfad der AppImage-Datei. **„Nur App-Menü-Eintrag entfernen“** wählen. Der Menüeintrag ist weg, Desktop-Verknüpfung und Datei bleiben.
 7. Mülleimer auf der jetzt reinen Desktop-Zeile klicken. Option (a) wird nicht mehr angeboten.
 8. **Entfernen (b):** **„Alles entfernen“** wählen. Die Rückfrage zeigt den **genauen Pfad**. Bestätigen. Verknüpfung und `~/Applications/Foo.AppImage` sind weg.
-9. **(b) mit Datei außerhalb des Ordners:** Erneut importieren, diesmal mit **„Am Ort lassen“**. Dann „Alles entfernen“ und bestätigen. Die Einträge sind weg, eine Meldung zeigt „Datei wurde behalten: <dein Home>/Downloads/Foo.AppImage“ mit vollem Pfad, und die Datei ist noch da.
+9. **(b) mit Datei außerhalb des Ordners:** Erneut importieren, diesmal mit **„Am Ort lassen“**. Dann „Alles entfernen“ und bestätigen. Die Einträge sind weg, eine Meldung zeigt „Datei wurde behalten: <dein Home>/Downloads/Foo.AppImage“ mit vollem Pfad, und die Datei ist noch da. Danach mit „Verschieben“ importieren und einen Verweis anlegen: `ln -s ~/Applications/Foo.AppImage ~/.local/bin/foo-test`. „Alles entfernen“ behält die Datei, und die Meldung nennt den Verweis. Den Verweis wieder löschen.
 10. **Überschreiben:** Zweimal mit „kopieren“ importieren. Beim zweiten Mal kommt **„Datei überschreiben?“** mit dem genauen Pfad.
     - „Abbrechen“ bringt dich zurück ins Formular.
     - „Speichern“ und danach „Überschreiben“ legt einen zweiten Eintrag `aliadesk-foo-2` an.
@@ -67,7 +67,7 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
     - Der AppImage-Ordner zeigt „~/Applications (Standard)“. Einen anderen Ordner wählen: Er bleibt nach einem Neustart erhalten.
     - Wählst du `/`, `/home` oder deinen Home-Ordner, erscheint eine Warnung, und der Ordner wird nicht übernommen.
     - **„Standard wiederherstellen“** setzt den Ordner wieder auf `~/Applications`.
-    - **„Versteckte Apps anzeigen“** blendet Apps mit dem Hinweis „versteckt“ ein und bleibt nach einem Neustart erhalten.
+    - **„Versteckte Apps anzeigen“** blendet Apps mit dem Hinweis „versteckt“ ein und bleibt nach einem Neustart erhalten. Dazu gehören auch Apps nur für andere Desktops, etwa die GNOME-Hilfe.
     - Eine noch nicht eingebundene AppImage in den Ordner legen und **„AppImages im Ordner suchen“** klicken. Sie wird aufgelistet. **„Integrieren“** öffnet das Formular mit „Am Ort lassen“.
 
 ## Neue Version einer AppImage
@@ -77,6 +77,7 @@ Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner 
 24. **Suche beim Start:** AliaDesk neu starten. Über der Liste steht eine Zeile **„1 neue Version“**. Ein Klick klappt sie auf: App, voller Pfad und „Aktualisieren“. Noch ein Klick, Esc oder ein Klick auf einen Filter klappt sie zu. Die App-Liste bleibt dabei vollständig.
 25. **Abbrechen:** „Aktualisieren“ klicken. Die Frage nennt alte und neue Datei und sagt, dass die neue in den AppImage-Ordner verschoben wird. Mit „Abbrechen“ und beim zweiten Mal mit Esc schließen. Nichts hat sich geändert.
 26. **Alte behalten:** „Aktualisieren“ → „Alte behalten“. Beide Dateien liegen in `~/Applications`, der Hinweis ist weg, und die App startet aus Menü und Desktop. Hat AliaDesk das Symbol aus der alten Version geholt, zeigen Liste, Menü und Desktop jetzt das der neuen. Ein selbst gewähltes Symbol bleibt.
+26a. **Symbol zurücksetzen:** Bei einer AppImage mit eigenem Bild über den Stift ein anderes Symbol wählen und speichern. Dann im Formular beim Symbol „Zurücksetzen“ und speichern. Liste, Menü und Desktop zeigen wieder das Symbol aus der AppImage.
 27. **Alte löschen über den Stift:** `Foo-1.4.AppImage` nach `~/Downloads` legen. Stift → **„Neue Version wählen …“** → Datei wählen, Namen ändern, Speichern. „Abbrechen“ führt zurück ins Formular, die Änderung ist noch da. Noch einmal speichern und „Alte löschen“ wählen. `Foo-1.3.AppImage` ist weg, `Foo-1.2.AppImage` noch da.
 28. **Alte wird noch benutzt:** Vor dem Löschen einen Verweis anlegen, etwa `ln -s ~/Applications/Foo-1.4.AppImage ~/.local/bin/foo-test`. Danach auf 1.5 aktualisieren und „Alte löschen“ wählen. Die Meldung nennt den Verweis, und die Datei bleibt. Den Verweis wieder entfernen.
 29. **Gleicher Name:** Eine AppImage ohne Nummer im Namen einrichten, dann über den Stift eine andere Datei mit demselben Namen wählen und verschieben. Es kommt die Frage zum Überschreiben, keine zweite Frage zur alten Datei.
@@ -86,6 +87,8 @@ Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner 
 
 31. **Ziel fehlt:** Eine Verknüpfung auf eine Testdatei anlegen, die Datei umbenennen und neu einlesen. Über der Liste steht „1 defekte Verknüpfung“, aufgeklappt mit „Entfernen“. Die Zeile der App zeigt „Nicht gefunden“ mit Pfad. Der Mülleimer fragt nach einem nicht verbundenen Laufwerk.
 32. **App deinstalliert:** Eine entbehrliche App auf den Desktop legen, sie deinstallieren und neu einlesen. Die Zeile bleibt mit „App nicht gefunden, vermutlich deinstalliert“, hat einen Mülleimer und keinen Stift.
+
+32a. **Veraltete Verknüpfung:** Eine App auf den Desktop legen. In der Kopie auf dem Schreibtisch die Zeile `Exec=` in einem Texteditor ändern, speichern und neu einlesen. Über der Liste steht „1 veraltete Verknüpfung“. „Erneuern“ stellt die Zeile wieder her, der Hinweis verschwindet.
 33. **Strg+N** öffnet das Formular für eine neue Verknüpfung, auch wenn das Suchfeld aktiv ist. Bei offenem, halb ausgefülltem Formular ändert Strg+N nichts.
 
 34. **Datei aufs Fenster ziehen**, jeweils aus COSMIC Dateien:

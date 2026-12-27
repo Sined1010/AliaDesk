@@ -203,6 +203,25 @@ pub fn link_app(dirs: &XdgDirs, app: &AppEntry) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// The desktop copy starts the app in another way than its launcher does now, usually since
+/// an update. Names, translations and icons do not count.
+pub fn outdated(app: &AppEntry, copy: &Managed) -> bool {
+    let start = |d: &DesktopEntry| {
+        let keys = [d.exec(), d.try_exec(), d.path()];
+        (keys.map(|k| k.map(str::to_owned)), d.terminal())
+    };
+    match (parse(&app.path), parse(&copy.path)) {
+        (Ok(now), Ok(then)) => start(&now) != start(&then),
+        _ => false,
+    }
+}
+
+/// Writes the desktop copy of an app anew, in one step.
+pub fn refresh_copy(app: &AppEntry, copy: &Managed) -> Result<()> {
+    let text = render_copy(&fs::read_to_string(&app.path)?, &app.id)?;
+    overwrite(copy, &text)
+}
+
 pub fn unlink_app(dirs: &XdgDirs, app_id: &str) -> Result<()> {
     for m in list_managed(dirs) {
         if m.location == Location::Desktop && m.source.as_deref() == Some(app_id) {
@@ -301,11 +320,15 @@ pub fn copy_to_desktop(dirs: &XdgDirs, menu: &Managed) -> Result<PathBuf> {
 }
 
 pub fn update(m: &Managed, e: &NewEntry) -> Result<()> {
+    overwrite(m, &render(e)?)
+}
+
+/// Only a file that is still ours is replaced.
+fn overwrite(m: &Managed, text: &str) -> Result<()> {
     reject_symlink(&m.path)?;
     if !is_managed(&m.path) {
         return Err(CoreError::NotManaged(m.path.clone()));
     }
-    let text = render(e)?;
     write_atomic(
         &m.path,
         text.as_bytes(),

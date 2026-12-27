@@ -152,6 +152,8 @@ pub enum Message {
     UpdatesFound(u64, Vec<Found>),
     /// Switch the own row with this app id to the version found for it.
     UpdateRow(String),
+    /// Write the outdated desktop copy of the app with this id anew.
+    RefreshCopy(String),
     ToggleNotices,
     SetUpdateSearch(bool),
     /// `None`: back to the system's folder.
@@ -583,31 +585,9 @@ impl cosmic::Application for AppModel {
                     };
                 }
             }
-            Message::SetAppImageDir(Some(p)) => {
-                match &self.config_handle {
-                    Some(h) => {
-                        let _ = self.config.set_appimage_dir(h, Some(p)); // nothing to show if it fails
-                    }
-                    None => self.config.appimage_dir = Some(p),
-                }
-                self.scan = None;
-                self.dir_error = None;
-                self.dir_rejected = false; // checked by the picker
-                return self.search_updates();
-            }
+            Message::SetAppImageDir(Some(p)) => return self.set_appimage_dir(Some(p)),
             Message::SetAppImageDir(None) => self.dir_error = Some(fl!("appimage-dir-refused")),
-            Message::ResetAppImageDir => {
-                match &self.config_handle {
-                    Some(h) => {
-                        let _ = self.config.set_appimage_dir(h, None); // nothing to show if it fails
-                    }
-                    None => self.config.appimage_dir = None,
-                }
-                self.scan = None;
-                self.dir_error = None;
-                self.dir_rejected = false;
-                return self.search_updates();
-            }
+            Message::ResetAppImageDir => return self.set_appimage_dir(None),
             // a late result for a folder that is no longer stored is void
             Message::DirChecked(dir, rejected) => {
                 if dir == self.config.appimage_dir {
@@ -754,37 +734,34 @@ impl cosmic::Application for AppModel {
                 self.set_show_context(true);
             }
             Message::SetShowHidden(on) => {
-                match &self.config_handle {
-                    Some(h) => {
-                        let _ = self.config.set_show_hidden(h, on); // nothing to show if it fails
-                    }
-                    None => self.config.show_hidden = on,
-                }
+                let stored = self.store(Config::set_show_hidden, |c| &mut c.show_hidden, on);
                 self.refresh_list();
+                return stored;
             }
             Message::UpdatesFound(generation, found) => {
                 if generation == self.search_gen {
                     self.set_found(found);
                 }
             }
+            Message::RefreshCopy(id) if !self.busy => {
+                let Some(row) = self.row(&id) else {
+                    return Task::none();
+                };
+                let Some(copy) = row.desktop else {
+                    return Task::none();
+                };
+                self.busy = true;
+                return op(move |_| integration::refresh_copy(&row.app, &copy));
+            }
             Message::ToggleNotices => self.notices_open = !self.notices_open,
             Message::SetUpdateSearch(on) => {
-                match &self.config_handle {
-                    Some(h) => {
-                        let _ = self.config.set_skip_update_search(h, !on); // nothing to show if it fails
-                    }
-                    None => self.config.skip_update_search = !on,
-                }
-                return self.search_updates();
+                let set = Config::set_skip_update_search;
+                let stored = self.store(set, |c| &mut c.skip_update_search, !on);
+                return Task::batch([stored, self.search_updates()]);
             }
             Message::SetDownloadDir(dir) => {
-                match &self.config_handle {
-                    Some(h) => {
-                        let _ = self.config.set_download_dir(h, dir); // nothing to show if it fails
-                    }
-                    None => self.config.download_dir = dir,
-                }
-                return self.search_updates();
+                let stored = self.store(Config::set_download_dir, |c| &mut c.download_dir, dir);
+                return Task::batch([stored, self.search_updates()]);
             }
             Message::ScanAppImages => {
                 let dir = self.config.appimage_dir.clone();
@@ -812,6 +789,7 @@ impl cosmic::Application for AppModel {
             | Message::DropChecked(_)
             | Message::Edit(_)
             | Message::UpdateRow(_)
+            | Message::RefreshCopy(_)
             | Message::OpenManage(_)
             | Message::Integrate(_) => {}
         }
@@ -877,6 +855,34 @@ impl AppModel {
         let check = app.check_dir();
         let search = app.search_updates();
         (app, Task::batch([title, load(), check, search]))
+    }
+
+    /// Changes one setting. If it cannot be written, it holds until the end and a toast says so.
+    fn store<T>(
+        &mut self,
+        set: fn(&mut Config, &cosmic_config::Config, T) -> Result<bool, cosmic_config::Error>,
+        field: fn(&mut Config) -> &mut T,
+        value: T,
+    ) -> Task<cosmic::Action<Message>> {
+        let stored = match &self.config_handle {
+            Some(h) => set(&mut self.config, h, value).is_ok(),
+            None => {
+                *field(&mut self.config) = value;
+                false
+            }
+        };
+        if stored {
+            return Task::none();
+        }
+        self.toast(fl!("setting-not-stored"))
+    }
+
+    fn set_appimage_dir(&mut self, dir: Option<PathBuf>) -> Task<cosmic::Action<Message>> {
+        let stored = self.store(Config::set_appimage_dir, |c| &mut c.appimage_dir, dir);
+        self.scan = None;
+        self.dir_error = None;
+        self.dir_rejected = false; // checked by the picker, or the default
+        Task::batch([stored, self.search_updates()])
     }
 
     fn update_title(&mut self) -> Task<cosmic::Action<Message>> {
@@ -1201,13 +1207,14 @@ fn load() -> Task<cosmic::Action<Message>> {
             in_parallel(&apps, |a| {
                 icon_or_fallback(a.icon.as_deref());
             });
-            let rows = list::build(
+            let mut rows = list::build(
                 apps,
                 &managed,
                 &scanner::installed_ids(dirs),
                 integration::target_missing,
                 icon_or_fallback,
             );
+            list::mark_outdated(&mut rows, integration::outdated);
             // Older shortcuts keep their original files. Preview their icon in memory only.
             for row in &rows {
                 if row.own
@@ -1476,6 +1483,23 @@ mod tests {
         app.busy = false;
         app.dialog = Some(Dialog::Form(Box::new(d)));
         app
+    }
+
+    #[test]
+    fn a_setting_that_cannot_be_written_holds_and_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = cosmic_config::Config::with_custom_path("test", 1, dir.path().into()).unwrap();
+        let folder = dir.path().join("cosmic/test/v1");
+        let mode = |m| std::fs::set_permissions(&folder, PermissionsExt::from_mode(m)).unwrap();
+        let mut app = AppModel::start(cosmic::Core::default(), Some(config)).0;
+        assert_eq!(app.update(Message::SetShowHidden(true)).units(), 0);
+        assert!(folder.join("show_hidden").exists());
+
+        mode(0o555);
+        let told = app.update(Message::SetShowHidden(false)).units();
+        mode(0o755);
+        assert!(told > 0, "a toast");
+        assert!(!app.config.show_hidden, "holds until the end");
     }
 
     /// "Alte löschen" is running: closing the dialog would look like it was stopped.

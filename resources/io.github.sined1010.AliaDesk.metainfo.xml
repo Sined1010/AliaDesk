@@ -41,14 +41,16 @@
         <ul>
           <li>Finds newer versions of your AppImages on your computer and switches your launchers to them</li>
           <li>Asks whether to keep or delete the old version</li>
-          <li>Marks launchers whose target is missing and shortcuts of removed apps</li>
+          <li>Marks launchers whose target is missing and shortcuts of removed apps, and renews outdated desktop shortcuts</li>
+          <li>Keeps an AppImage that something else still uses when you remove its launchers</li>
           <li>Drag a file or folder onto the window to create a launcher for it</li>
           <li>Ctrl+N opens the form for a new launcher</li>
         </ul>
         <ul xml:lang="de">
           <li>Findet neuere Versionen deiner AppImages auf dem Rechner und stellt die Verknüpfungen darauf um</li>
           <li>Fragt, ob die alte Version behalten oder gelöscht werden soll</li>
-          <li>Kennzeichnet defekte Verknüpfungen und Verknüpfungen entfernter Apps</li>
+          <li>Kennzeichnet defekte Verknüpfungen und Verknüpfungen entfernter Apps und erneuert veraltete Desktop-Verknüpfungen</li>
+          <li>Behält eine AppImage, die noch etwas anderes benutzt, wenn du ihre Verknüpfungen entfernst</li>
           <li>Eine Datei oder einen Ordner aufs Fenster ziehen, um eine Verknüpfung dafür anzulegen</li>
           <li>Strg+N öffnet das Formular für eine neue Verknüpfung</li>
         </ul>

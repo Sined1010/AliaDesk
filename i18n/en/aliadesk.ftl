@@ -142,10 +142,18 @@ notices-problems =
         [one] 1 broken shortcut
        *[other] { $count } broken shortcuts
     }
+copy-outdated = The app starts in another way now, the desktop shortcut is still the old one
+copy-refresh = Renew
+notices-outdated =
+    { $count ->
+        [one] 1 outdated shortcut
+       *[other] { $count } outdated shortcuts
+    }
 remove-missing-target = The target was not found. Is it on a drive that is not connected right now?
 remove-not-installed = The app was not found. Is it on a drive that is not connected right now?
 update-search = Look for new AppImage versions at start
 download-dir = Folder searched as well: { $path }
+setting-not-stored = The setting could not be saved. It only applies until AliaDesk is closed.
 download-dir-none = No download folder set up
 appimage-dir = AppImage folder
 appimage-dir-default = ~/Applications (default)

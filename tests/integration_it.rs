@@ -112,6 +112,40 @@ fn desktop_status_tolerates_stale_probe() {
     assert!(!stale.exists());
 }
 
+/// An app update can change how the app starts; the copy on the desktop does not know that.
+#[test]
+fn an_outdated_desktop_copy_is_found_and_renewed() {
+    let f = Fx::new();
+    let app = f.app("foo.desktop");
+    let write = |exec: &str, extra: &str| {
+        let text = format!("[Desktop Entry]\nType=Application\nName=Foo\nExec={exec}\n{extra}");
+        fs::write(&app.path, text).unwrap();
+    };
+    write("/opt/foo-1/foo %U", "Name[de]=Fuh\n");
+    link_app(&f.dirs(), &app).unwrap();
+    let copy = || list_managed(&f.dirs()).remove(0);
+    assert!(!outdated(&app, &copy()), "just made");
+    write("/opt/foo-1/foo %U", "Name[de]=Neu\nIcon=new\n");
+    assert!(!outdated(&app, &copy()), "starts the same way");
+    write("/opt/foo-1/foo %U", "Path=/opt\n");
+    assert!(outdated(&app, &copy()), "other working folder");
+    write("/opt/foo-2/foo %U", "");
+    assert!(outdated(&app, &copy()));
+
+    refresh_copy(&app, &copy()).unwrap();
+    assert!(!outdated(&app, &copy()));
+    let text = fs::read_to_string(copy().path).unwrap();
+    assert!(text.contains("Exec=/opt/foo-2/foo %U"), "{text}");
+    assert_eq!(copy().source.as_deref(), Some("foo.desktop"));
+    assert_eq!(mode(&copy().path), 0o755);
+
+    // no longer ours: never overwritten
+    let old = copy();
+    fs::write(&old.path, "[Desktop Entry]\nName=Mine\n").unwrap();
+    assert!(refresh_copy(&app, &old).is_err());
+    assert!(fs::read_to_string(&old.path).unwrap().contains("Mine"));
+}
+
 #[test]
 fn unlink_never_touches_foreign() {
     let fx = Fx::new();

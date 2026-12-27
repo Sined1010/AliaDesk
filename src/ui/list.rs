@@ -11,12 +11,14 @@ use cosmic::prelude::*;
 use cosmic::widget;
 use std::{collections::HashSet, path::PathBuf};
 
-/// Why the launcher of a row does not work any more.
+/// What is wrong with the launcher of a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
     MissingTarget(PathBuf),
     /// A desktop copy whose app is gone.
     NotInstalled,
+    /// A desktop copy that starts its app the way it was before a change.
+    Outdated,
 }
 
 #[derive(Debug, Clone)]
@@ -75,11 +77,13 @@ impl Row {
     }
 }
 
-/// Rows with a new version, and other rows with a problem.
-pub fn count_notices(rows: &[Row]) -> (usize, usize) {
+/// Rows with a new version, other rows with a problem, and outdated desktop copies.
+pub fn count_notices(rows: &[Row]) -> [usize; 3] {
     let updates = rows.iter().filter(|r| r.update.is_some()).count();
+    let old = |r: &&Row| r.update.is_none() && r.problem == Some(Problem::Outdated);
+    let outdated = rows.iter().filter(old).count();
     let all = rows.iter().filter(|r| r.has_notice()).count();
-    (updates, all - updates)
+    [updates, all - updates - outdated, outdated]
 }
 
 fn notice(row: &Row) -> Option<String> {
@@ -93,15 +97,38 @@ fn notice(row: &Row) -> Option<String> {
     row.problem.as_ref().map(|p| match p {
         Problem::MissingTarget(t) => fl!("target-missing", path = t.display().to_string()),
         Problem::NotInstalled => fl!("app-not-installed"),
+        Problem::Outdated => fl!("copy-outdated"),
     })
+}
+
+/// The button beside a notice.
+fn remedy(row: &Row) -> (String, Message) {
+    let id = row.app.id.clone();
+    if row.update.is_some() {
+        (fl!("replace-confirm"), Message::UpdateRow(id))
+    } else if row.problem == Some(Problem::Outdated) {
+        (fl!("copy-refresh"), Message::RefreshCopy(id))
+    } else {
+        (fl!("remove"), Message::OpenManage(id))
+    }
+}
+
+/// Marks desktop copies of installed apps for which `outdated` holds.
+pub fn mark_outdated(rows: &mut [Row], outdated: impl Fn(&AppEntry, &Managed) -> bool) {
+    for row in rows.iter_mut().filter(|r| !r.own) {
+        if row.desktop.as_ref().is_some_and(|d| outdated(&row.app, d)) {
+            row.problem = Some(Problem::Outdated);
+        }
+    }
 }
 
 /// The line above the list that counts the notices; unfolded it lists them.
 pub fn notices(rows: &[Row], open: bool, idle: bool) -> Option<Element<'_, Message>> {
-    let (updates, problems) = count_notices(rows);
+    let [updates, problems, outdated] = count_notices(rows);
     let title = [
         (updates, fl!("notices-updates", count = updates)),
         (problems, fl!("notices-problems", count = problems)),
+        (outdated, fl!("notices-outdated", count = outdated)),
     ]
     .into_iter()
     .filter_map(|(n, text)| (n > 0).then_some(text))
@@ -138,12 +165,7 @@ pub fn notices(rows: &[Row], open: bool, idle: bool) -> Option<Element<'_, Messa
     .on_press(Message::ToggleNotices);
     let entries = open.then(|| {
         let entries = rows.iter().filter_map(|row| {
-            let id = row.app.id.clone();
-            let (label, message) = if row.update.is_some() {
-                (fl!("replace-confirm"), Message::UpdateRow(id))
-            } else {
-                (fl!("remove"), Message::OpenManage(id))
-            };
+            let (label, message) = remedy(row);
             let text = widget::column::with_capacity(2)
                 .push(widget::text::body(&row.app.name).wrapping(Wrapping::WordOrGlyph))
                 .push(widget::text::caption(notice(row)?).wrapping(Wrapping::WordOrGlyph))
@@ -864,15 +886,39 @@ pub(super) mod tests {
         ));
         assert_eq!((&r[0].problem, &r[1].problem), (&missing, &None));
         assert!(r[0].can_edit());
-        assert_eq!(count_notices(&r), (0, 1));
+        assert_eq!(count_notices(&r), [0, 1, 0]);
         let found = Found {
             old: "/h/Applications/A-1.AppImage".into(),
             new: "/h/Downloads/A-2.AppImage".into(),
             version: Some("2".into()),
         };
         apply_updates(&mut r, &[found]);
-        assert_eq!(count_notices(&r), (1, 0), "the update wins");
+        assert_eq!(count_notices(&r), [1, 0, 0], "the update wins");
         apply_updates(&mut r, &[]);
-        assert_eq!(count_notices(&r), (0, 1), "and hides nothing for good");
+        assert_eq!(count_notices(&r), [0, 1, 0], "and hides nothing for good");
+        assert!(matches!(remedy(&r[0]).1, Message::OpenManage(_)));
+    }
+
+    #[test]
+    fn outdated_copies_are_offered_a_renewal_not_a_removal() {
+        let path = format!("{MENU}/own.desktop");
+        let managed = [
+            m("/d/a.desktop", Location::Desktop, Some("a.desktop"), None),
+            m(&path, Location::Menu, None, None),
+            m("/d/own.desktop", Location::Desktop, None, None),
+        ];
+        let apps = vec![
+            app("a.desktop", "/usr/a.desktop"),
+            app("b.desktop", "/usr/b.desktop"),
+            app("own.desktop", &path),
+        ];
+        let ids = apps.iter().map(|a| a.id.clone()).collect();
+        let mut r = build(apps, &managed, &ids, |_| false, |_| String::new());
+        mark_outdated(&mut r, |_, _| true);
+        let marked: Vec<_> = r.iter().filter(|r| r.has_notice()).collect();
+        assert_eq!(marked.len(), 1, "only a copy of another app's launcher");
+        assert_eq!(marked[0].app.id, "a.desktop");
+        assert!(matches!(remedy(marked[0]).1, Message::RefreshCopy(id) if id == "a.desktop"));
+        assert_eq!(count_notices(&r), [0, 0, 1]);
     }
 }

@@ -28,7 +28,7 @@ pub fn view(m: &Manage, busy: bool) -> Element<'_, Message> {
     let hint = |row: &Row, body: String| match &row.problem {
         Some(Problem::MissingTarget(_)) => format!("{body}\n\n{}", fl!("remove-missing-target")),
         Some(Problem::NotInstalled) => format!("{body}\n\n{}", fl!("remove-not-installed")),
-        None => body,
+        Some(Problem::Outdated) | None => body,
     };
     match m {
         Manage::Remove(row) => widget::dialog()
