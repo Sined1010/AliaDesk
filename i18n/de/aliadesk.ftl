@@ -131,12 +131,12 @@ notices-updates =
         [one] 1 neue Version
        *[other] { $count } neue Versionen
     }
-target-missing = Ziel nicht gefunden: { $path }
+target-missing = Nicht gefunden: { $path }
 app-not-installed = App nicht gefunden, vermutlich deinstalliert
 notices-problems =
     { $count ->
-        [one] 1 Ziel fehlt
-       *[other] { $count } Ziele fehlen
+        [one] 1 defekte Verknüpfung
+       *[other] { $count } defekte Verknüpfungen
     }
 remove-missing-target = Das Ziel wurde nicht gefunden. Liegt es auf einem Laufwerk, das gerade nicht verbunden ist?
 remove-not-installed = Die App wurde nicht gefunden. Liegt sie auf einem Laufwerk, das gerade nicht verbunden ist?

@@ -84,7 +84,7 @@ Dafür eine echte AppImage als `Foo-1.2.AppImage` mit „In den AppImage-Ordner 
 
 ## Kaputte Starter und Tastatur
 
-31. **Ziel fehlt:** Eine Verknüpfung auf eine Testdatei anlegen, die Datei umbenennen und neu einlesen. Über der Liste steht „1 Ziel fehlt“, aufgeklappt mit „Entfernen“. Die Zeile der App zeigt „Ziel nicht gefunden“ mit Pfad. Der Mülleimer fragt nach einem nicht verbundenen Laufwerk.
+31. **Ziel fehlt:** Eine Verknüpfung auf eine Testdatei anlegen, die Datei umbenennen und neu einlesen. Über der Liste steht „1 defekte Verknüpfung“, aufgeklappt mit „Entfernen“. Die Zeile der App zeigt „Nicht gefunden“ mit Pfad. Der Mülleimer fragt nach einem nicht verbundenen Laufwerk.
 32. **App deinstalliert:** Eine entbehrliche App auf den Desktop legen, sie deinstallieren und neu einlesen. Die Zeile bleibt mit „App nicht gefunden, vermutlich deinstalliert“, hat einen Mülleimer und keinen Stift.
 33. **Strg+N** öffnet das Formular für eine neue Verknüpfung, auch wenn das Suchfeld aktiv ist. Bei offenem, halb ausgefülltem Formular ändert Strg+N nichts.
 

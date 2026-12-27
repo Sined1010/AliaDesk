@@ -131,12 +131,12 @@ notices-updates =
         [one] 1 new version
        *[other] { $count } new versions
     }
-target-missing = Target not found: { $path }
+target-missing = Not found: { $path }
 app-not-installed = App not found, probably uninstalled
 notices-problems =
     { $count ->
-        [one] 1 target missing
-       *[other] { $count } targets missing
+        [one] 1 broken shortcut
+       *[other] { $count } broken shortcuts
     }
 remove-missing-target = The target was not found. Is it on a drive that is not connected right now?
 remove-not-installed = The app was not found. Is it on a drive that is not connected right now?
