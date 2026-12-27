@@ -1785,6 +1785,54 @@ mod tests {
         assert!(last == at(198), "has arrived");
     }
 
+    /// A tooltip opens: the window is laid out again, and the list loses its rows, without a
+    /// new view.
+    #[test]
+    fn a_moving_switch_goes_on_after_a_layout_without_a_new_view() {
+        use cosmic::iced::advanced::{Layout, Shell, layout, widget::Tree};
+        let mut app = three_apps();
+        let renderer = list::tests::renderer();
+        let size = Size::new(900., 400.);
+        let limits = layout::Limits::new(Size::ZERO, size);
+        let mut tree = Tree::new(app.view());
+        let _ = app
+            .view()
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &limits);
+        let mut now = Instant::now();
+        let mut redraw = |view: &mut Element<'_, Message>, tree: &mut Tree, node: &layout::Node| {
+            now += std::time::Duration::from_millis(11);
+            let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
+            view.as_widget_mut().update(
+                tree,
+                &Event::Window(window::Event::RedrawRequested(now)),
+                Layout::new(node),
+                Cursor::Unavailable,
+                &renderer,
+                &mut clipboard::Null,
+                &mut shell,
+                &cosmic::iced::Rectangle::with_size(size),
+            );
+            shell.redraw_request() == window::RedrawRequest::NextFrame
+        };
+        let mut view = app.view();
+        tree.diff(&mut view);
+        let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        redraw(&mut view, &mut tree, &node);
+        assert!(!redraw(&mut view, &mut tree, &node), "at rest");
+        drop(view);
+
+        let _ = app.update(Message::Toggle("0".into(), true));
+        let mut view = app.view();
+        tree.diff(&mut view);
+        let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        assert!(redraw(&mut view, &mut tree, &node), "on its way");
+        assert!(redraw(&mut view, &mut tree, &node), "on its way");
+        let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        assert!(redraw(&mut view, &mut tree, &node), "stuck halfway");
+    }
+
     #[test]
     fn in_parallel_visits_every_item_once() {
         for count in [0, 1, 3, 4, 113] {

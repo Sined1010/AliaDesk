@@ -74,12 +74,13 @@ impl Widget<Message, Theme, Renderer> for Wheel<'_> {
     }
     fn diff(&mut self, t: &mut Tree) {
         t.diff_children(std::slice::from_mut(&mut self.content));
-        t.state.downcast_mut::<Motion>().rows_rebuilt = true;
     }
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()
     }
     fn layout(&mut self, t: &mut Tree, r: &Renderer, l: &layout::Limits) -> layout::Node {
+        // not in `diff`: an opening tooltip also makes the list lose its rows
+        t.state.downcast_mut::<Motion>().rows_rebuilt = true;
         self.content
             .as_widget_mut()
             .layout(&mut t.children[0], r, l)
@@ -98,7 +99,7 @@ impl Widget<Message, Theme, Renderer> for Wheel<'_> {
         let motion = t.state.downcast_mut::<Motion>();
         let child = self.content.as_widget_mut();
         let tree = &mut t.children[0];
-        // After a rebuild iced List only creates its rows on the first redraw. Hand it on
+        // After a new layout iced List only creates its rows on the first redraw. Hand it on
         // twice, or a moving switch stands still for a frame after every message.
         if matches!(event, Event::Window(window::Event::RedrawRequested(_)))
             && std::mem::take(&mut motion.rows_rebuilt)
