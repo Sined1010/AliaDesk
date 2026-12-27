@@ -1286,3 +1286,34 @@ fn replace_keeps_old_file_while_an_own_line_names_it() {
     assert!(u.old.exists());
     assert!(fs::read_to_string(&p).unwrap().contains(&line));
 }
+
+/// The import stores the resolved path, by hand people write the one they know.
+#[test]
+fn replace_keeps_old_file_an_own_line_names_in_another_way() {
+    for line in [
+        "TryExec=SHORT/Applications/App-1.2.AppImage\n",
+        "[Desktop Action n]\nName=N\nExec=sh -c \"\\\\$HOME/Applications/App-1.2.AppImage -n\"\n",
+    ] {
+        let u = Upd::new();
+        let short = u.f.p("short");
+        symlink(u.f.p("home"), &short).unwrap();
+        let line = line.replace("SHORT", short.to_str().unwrap());
+        let p = u.row()[0].path.clone();
+        fs::write(&p, fs::read_to_string(&p).unwrap() + &line).unwrap();
+        let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+        assert_eq!((r.deleted_file, r.kept), (None, Some(Kept::UsedBy(p))));
+        assert!(u.old.exists());
+    }
+}
+
+/// A comment starts nothing.
+#[test]
+fn replace_deletes_the_old_file_named_only_in_a_comment() {
+    let u = Upd::new();
+    let p = u.row()[0].path.clone();
+    let line = format!("# war {}\n", u.old.display());
+    fs::write(&p, fs::read_to_string(&p).unwrap() + &line).unwrap();
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!((r.deleted_file, r.kept), (Some(u.old.clone()), None));
+    assert!(fs::read_to_string(&p).unwrap().contains(&line));
+}

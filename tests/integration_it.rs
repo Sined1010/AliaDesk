@@ -536,15 +536,15 @@ fn a_web_address_is_no_moved_file() {
 fn still_names_sees_every_spelling_of_a_path() {
     let fx = Fx::new();
     let f = fx.p("a.desktop");
-    let hit = |line: &str, target: &str| {
+    let hit = |line: &str, old: &str, new: &str| {
         fs::write(&f, format!("[Desktop Entry]\n{line}\n")).unwrap();
-        still_names(&f, Path::new(target))
+        still_names(&f, Path::new(old), Path::new(new))
     };
-    assert!(hit(
-        "TryExec=/x/Meine\\sApp.AppImage",
-        "/x/Meine App.AppImage"
-    ));
-    assert!(hit("Exec=\"/x/App\" -n", "/x/App"));
-    assert!(!hit("Exec=\"/x/App-1.3\"", "/x/App"));
-    assert!(!hit("Exec=/y/x/App", "/x/App"));
+    assert!(hit("TryExec=/x/Meine\\sApp", "/x/Meine App", "/x/Neu"));
+    assert!(hit("Exec=\"/x/App\" -n", "/x/App", "/x/Neu"));
+    assert!(hit("Exec=a --file=/x//App", "/x/App", "/x/Neu"));
+    assert!(!hit("Exec=\"/x/App-1.3\"", "/x/App", "/x/App-1.3"));
+    // same file name in another folder: only the full path tells them apart
+    assert!(hit("TryExec=/x/App", "/x/App", "/y/x/App"));
+    assert!(!hit("Exec=\"/y/x/App\"", "/x/App", "/y/x/App"));
 }

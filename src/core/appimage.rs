@@ -437,7 +437,8 @@ pub fn replace(
     }
     let done: Vec<PathBuf> = todo.into_iter().map(|(m, _)| m.path).collect();
     // a line added by hand that `update` could not lead to the new file
-    if let Some(p) = done.iter().find(|p| integration::still_names(p, old)) {
+    let names_old = |p: &&PathBuf| integration::still_names(p, old, &r.appimage);
+    if let Some(p) = done.iter().find(names_old) {
         r.kept = Some(Kept::UsedBy(p.clone()));
         return Ok(r);
     }

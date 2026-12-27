@@ -6,7 +6,7 @@ use super::{
     error::{CoreError, Result},
     escape::split_exec_unescaped,
     fsops::{Overwrite, is_managed, reject_symlink, remove_managed, write_atomic},
-    generator::{TERMINAL_WRAP, merge, part_of_name, render, render_copy, whole_paths},
+    generator::{TERMINAL_WRAP, merge, render, render_copy},
     icons::FALLBACK_ICON,
     paths::XdgDirs,
     sanitize::{sanitize_file_name, slug, validate_url},
@@ -165,15 +165,29 @@ fn plain(s: &str) -> String {
     s.replace("\\s", " ").replace(['\\', '"', '%'], "")
 }
 
-/// The launcher names the full path `target`, in whatever spelling. Unreadable counts as yes:
-/// the answer decides about deleting `target`.
-pub fn still_names(launcher: &Path, target: &Path) -> bool {
-    let target = plain(&target.to_string_lossy());
-    fs::read(launcher).map_or(true, |b| {
-        whole_paths(&plain(&String::from_utf8_lossy(&b)), &target)
-            .next()
-            .is_some()
-    })
+fn part_of_name(c: char) -> bool {
+    c.is_alphanumeric() || "-_.".contains(c)
+}
+
+/// A launcher that now starts `new` still names `old` outside of comments. The file name is
+/// enough, since a folder can be spelled in many ways; if both files have the same name, the
+/// full path counts. Unreadable counts as yes: the answer decides about deleting `old`.
+pub fn still_names(launcher: &Path, old: &Path, new: &Path) -> bool {
+    let needle = match old.file_name() {
+        Some(n) if old.file_name() != new.file_name() => format!("/{}", n.to_string_lossy()),
+        _ => old.to_string_lossy().into_owned(),
+    };
+    let needle = plain(&needle);
+    let names = |line: &str| {
+        let line = plain(line);
+        !line.trim_start().starts_with('#')
+            && line.match_indices(&needle).any(|(i, _)| {
+                // a file name may follow any folder, a full path must not be the end of another
+                (needle.rfind('/') == Some(0) || !line[..i].ends_with(part_of_name))
+                    && !line[i + needle.len()..].starts_with(part_of_name)
+            })
+    };
+    fs::read(launcher).map_or(true, |b| String::from_utf8_lossy(&b).lines().any(names))
 }
 
 /// The first launcher (app folders, autostart and desktop, foreign ones included) that names

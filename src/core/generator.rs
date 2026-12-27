@@ -191,8 +191,8 @@ pub fn merge(rendered: &str, old: &str, moved: Option<(&Path, &Path)>) -> Result
     Ok(out)
 }
 
-/// Puts the path `to` in the place of `from`. An unquoted path stays if the new one would
-/// need quotes.
+/// Puts the path `to` in the place of `from` where it is a whole value or a whole word of an
+/// `Exec` line. An unquoted path stays if the new one would need quotes.
 fn follow(text: &str, from: &Path, to: &Path) -> String {
     let quoted = |p: &str| quote_arg(p).and_then(|q| escape_value(&q));
     let (Some(from), Some(to)) = (from.to_str(), to.to_str()) else {
@@ -201,35 +201,28 @@ fn follow(text: &str, from: &Path, to: &Path) -> String {
     let (Ok(quoted_from), Ok(quoted_to)) = (quoted(from), quoted(to)) else {
         return text.to_owned();
     };
-    let text = text.replace(&quoted_from, &quoted_to);
-    if !to
+    let bare = to
         .chars()
-        .all(|c| c.is_alphanumeric() || "/._+-".contains(c))
-    {
-        return text;
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut done = 0;
-    for i in whole_paths(&text, from) {
-        out += &text[done..i];
-        out += to;
-        done = i + from.len();
-    }
-    out + &text[done..]
-}
-
-pub(super) fn part_of_name(c: char) -> bool {
-    c.is_alphanumeric() || "-_.".contains(c)
-}
-
-/// Where `path` stands in `text` by itself, not as a part of a longer path.
-pub(super) fn whole_paths<'a>(text: &'a str, path: &'a str) -> impl Iterator<Item = usize> + 'a {
-    text.match_indices(path)
-        .filter(move |(i, _)| {
-            !text[..*i].ends_with(part_of_name)
-                && !text[i + path.len()..].starts_with(|c| c == '/' || part_of_name(c))
-        })
-        .map(|(i, _)| i)
+        .all(|c| c.is_alphanumeric() || "/._+-".contains(c));
+    let word = |w: &str| match w.trim() {
+        t if t == quoted_from => w.replacen(&quoted_from, &quoted_to, 1),
+        t if t == from && bare => w.replacen(from, to, 1),
+        _ => w.to_owned(),
+    };
+    let line = |line: &str| match line.split_once('=') {
+        // quotes inside quotes: too easy to get wrong
+        Some((key, value)) if key.trim() == "Exec" && !value.contains("\\\"") => {
+            let mut in_quotes = false;
+            let words = value.split_inclusive(|c| {
+                in_quotes ^= c == '"';
+                c == ' ' && !in_quotes
+            });
+            format!("{key}={}", words.map(word).collect::<String>())
+        }
+        Some((key, value)) if key.trim() != "Exec" => format!("{key}={}", word(value)),
+        _ => line.to_owned(),
+    };
+    text.split_inclusive('\n').map(line).collect()
 }
 
 #[cfg(test)]
@@ -453,5 +446,34 @@ mod tests {
         let out = to("/x/App neu");
         assert!(out.contains("TryExec=/x/App\n"), "{out}");
         assert!(out.contains("Exec=\"/x/App neu\" -n\n"), "{out}");
+    }
+
+    /// Only a whole path follows, and only once. Everything else stays as the user wrote it.
+    #[test]
+    fn merge_leaves_similar_paths_alone() {
+        for (from, to, line, want) in [
+            ("/x/Tool", "/x/Neu", "Exec=\"/x/Tool Editor\" -n", None),
+            ("/x/Tool", "/x/Neu", "Exec=sh -c \"/x/Tool Editor\"", None),
+            ("/x/notepad", "/x/kate", "TryExec=/x/notepad++", None),
+            ("/x/App", "/x/Neu", "TryExec=/x/App (1).AppImage", None),
+            ("/x/App", "/x/Neu", "X-Home=https://a.de/?f=/x/App", None),
+            ("/", "/x/Neu", "Keywords=TCP / IP;", None),
+            (
+                "/x/App",
+                "/x/App++",
+                "Exec=\"/x/App\" -n",
+                Some("Exec=\"/x/App++\" -n"),
+            ),
+            (
+                "/x/App",
+                "/x/Neu",
+                "Exec=env A=1 /x/App -n",
+                Some("Exec=env A=1 /x/Neu -n"),
+            ),
+        ] {
+            let old = format!("{}[Desktop Action n]\nName=N\n{line}\n", script());
+            let out = merge(&script(), &old, Some((Path::new(from), Path::new(to)))).unwrap();
+            assert_eq!(out.lines().last(), Some(want.unwrap_or(line)));
+        }
     }
 }
