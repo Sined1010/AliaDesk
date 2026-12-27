@@ -3,6 +3,10 @@ targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [advisories]
 yanked = "deny"
+ignore = [
+    # Remove when accesskit_unix and atspi accept zbus 6.9 or newer.
+    { id = "RUSTSEC-2026-0724", reason = "no fixed zbus 5.x; only the accessibility connection uses it, a local program could cut off screen readers; zbus 6 is already fixed" },
+]
 
 [licenses]
 allow = [
