@@ -18,7 +18,16 @@ pub enum CoreError {
     SameFile,
     /// The new AppImage is in place, but not every launcher was switched to it.
     #[error("{reason}; the new version was kept at {}", kept.display())]
-    Unfinished { kept: PathBuf, reason: String },
+    Unfinished {
+        kept: PathBuf,
+        reason: Box<CoreError>,
+    },
+    /// It failed after the user's file was moved: this is where it is now.
+    #[error("{reason}; the file was kept at {}", path.display())]
+    Kept {
+        path: PathBuf,
+        reason: Box<CoreError>,
+    },
     #[error("desktop folder unavailable")]
     DesktopUnavailable,
     #[error(transparent)]

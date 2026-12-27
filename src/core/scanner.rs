@@ -5,6 +5,7 @@ use crate::core::paths::{XdgDirs, desktop_file_id};
 use freedesktop_desktop_entry::DesktopEntry;
 use std::collections::HashSet;
 use std::fs;
+use std::panic::catch_unwind;
 use std::path::Path;
 
 /// Scans every app dir in priority order; the first occurrence of an ID wins.
@@ -22,27 +23,13 @@ pub fn scan(dirs: &XdgDirs, locales: &[String]) -> Vec<AppEntry> {
             if seen.contains(&id) {
                 continue;
             }
-            let Ok(de) = DesktopEntry::from_path(&file, Some(locales)) else {
+            // The library panics on some broken files: skip only that one.
+            let entry = catch_unwind(|| read(&file, &id, dirs, locales));
+            let Some(entry) = entry.ok().flatten() else {
                 continue;
             };
-            seen.insert(id.clone());
-            if de.type_() != Some("Application") {
-                continue;
-            }
-            let name = de.name(locales).map(|n| n.into_owned()).unwrap_or_else(|| {
-                file.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            });
-            out.push(AppEntry {
-                format: detect_format(&file, &de, dirs),
-                comment: de.comment(locales).map(|c| c.into_owned()),
-                icon: de.icon().map(str::to_owned),
-                hidden: de.no_display() || de.hidden(),
-                id,
-                name,
-                path: file,
-            });
+            seen.insert(id);
+            out.extend(entry);
         }
     }
     out.sort_by(|a, b| {
@@ -52,6 +39,35 @@ pub fn scan(dirs: &XdgDirs, locales: &[String]) -> Vec<AppEntry> {
             .then_with(|| a.id.cmp(&b.id))
     });
     out
+}
+
+/// `None`: broken. `Some(None)`: valid, but no application; it still hides others of its ID.
+fn read(file: &Path, id: &str, dirs: &XdgDirs, locales: &[String]) -> Option<Option<AppEntry>> {
+    let de = DesktopEntry::from_path(file, Some(locales)).ok()?;
+    if de.type_() != Some("Application") {
+        return Some(None);
+    }
+    let name = de.name(locales).map(|n| n.into_owned()).unwrap_or_else(|| {
+        file.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
+    Some(Some(AppEntry {
+        format: detect_format(file, &de, dirs),
+        comment: de.comment(locales).map(|c| c.into_owned()),
+        icon: de.icon().map(str::to_owned),
+        hidden: de.no_display() || de.hidden() || for_other_desktops(&de, &dirs.desktops),
+        id: id.to_owned(),
+        name,
+        path: file.to_owned(),
+    }))
+}
+
+/// `OnlyShowIn` and `NotShowIn`, as the app menu reads them. Unknown desktop: never.
+fn for_other_desktops(de: &DesktopEntry, desktops: &[String]) -> bool {
+    let ours = |list: Vec<&str>| list.iter().any(|n| desktops.iter().any(|d| d == n));
+    !desktops.is_empty()
+        && (de.only_show_in().is_some_and(|l| !ours(l)) || de.not_show_in().is_some_and(ours))
 }
 
 /// IDs of every `.desktop` file in the app dirs, hidden and broken ones included.

@@ -135,10 +135,10 @@ pub fn import(
             }
             if o.placement != Placement::InPlace && fs::symlink_metadata(&target).is_ok() {
                 // replaced, or could not move it back: say where the AppImage is
-                return Err(CoreError::Invalid(format!(
-                    "{e}; the AppImage was kept at {}",
-                    target.display()
-                )));
+                return Err(CoreError::Kept {
+                    path: target,
+                    reason: Box::new(e),
+                });
             }
             Err(e)
         }
@@ -291,6 +291,13 @@ fn link_to(dirs: &XdgDirs, appimage_dir: &Path, file: &Path) -> Option<PathBuf> 
         .find(|p| p != file && p.is_symlink() && same_path(p, file))
 }
 
+/// The first launcher or link that still uses `file`, `skip` aside.
+fn used_by(dirs: &XdgDirs, appimage_dir: &Path, file: &Path, skip: &[PathBuf]) -> Option<PathBuf> {
+    file.file_name()
+        .and_then(|n| integration::mentions(dirs, &n.to_string_lossy(), skip))
+        .or_else(|| link_to(dirs, appimage_dir, file))
+}
+
 /// What the UI must know before it asks about a replacement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplaceProbe {
@@ -403,7 +410,7 @@ pub fn replace(
         let e: CoreError = e;
         return Err(CoreError::Unfinished {
             kept: target,
-            reason: e.to_string(),
+            reason: Box::new(e),
         });
     }
 
@@ -423,17 +430,34 @@ pub fn replace(
         return Ok(r);
     }
     let done: Vec<PathBuf> = todo.into_iter().map(|(m, _)| m.path).collect();
-    let used_by = old
-        .file_name()
-        .and_then(|n| integration::mentions(dirs, &n.to_string_lossy(), &done))
-        .or_else(|| link_to(dirs, appimage_dir, old));
-    match (used_by, deletable(dirs, appimage_dir, old)) {
+    match (
+        used_by(dirs, appimage_dir, old, &done),
+        deletable(dirs, appimage_dir, old),
+    ) {
         (Some(by), _) => r.kept = Some(Kept::UsedBy(by)),
         // everything is switched: a file that cannot be deleted is no failure
         (None, Some(p)) if fs::remove_file(&p).is_ok() => r.deleted_file = Some(p),
         (None, _) => r.kept = Some(Kept::ByRule),
     }
     Ok(r)
+}
+
+/// Saves an edited row. An AppImage without a chosen icon gets its embedded one, as at the
+/// import. A saved icon goes once no entry uses it.
+pub fn update(dirs: &XdgDirs, row: &[Managed], mut e: NewEntry) -> Result<()> {
+    if let (None, Kind::AppImage(p)) = (&e.icon, &e.kind) {
+        // a missing file must not block the edit
+        e.icon = open_checked(p)
+            .ok()
+            .and_then(|(f, _)| appimage_icon::save(&f, dirs));
+    }
+    for m in row {
+        integration::update(m, &e)?;
+    }
+    for old in row.iter().filter_map(|m| m.icon.as_deref()) {
+        appimage_icon::forget(dirs, old);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -447,6 +471,8 @@ pub struct Removed {
     pub entries: Vec<PathBuf>,
     pub deleted_file: Option<PathBuf>,
     pub kept_file: Option<PathBuf>,
+    /// The file stayed because this launcher or link still uses it.
+    pub used_by: Option<PathBuf>,
 }
 
 /// The path to delete, or `None`: a symlink, a file outside appimage_dir or no longer an
@@ -483,6 +509,7 @@ pub fn remove(
         entries: Vec::new(),
         deleted_file: None,
         kept_file: None,
+        used_by: None,
     };
     for m in found
         .iter()
@@ -492,7 +519,11 @@ pub fn remove(
         r.entries.push(m.path.clone());
     }
     if scope == RemoveScope::Everything {
-        if let Some(p) = deletable(dirs, appimage_dir, target) {
+        let deletable = deletable(dirs, appimage_dir, target);
+        if deletable.is_some() {
+            r.used_by = used_by(dirs, appimage_dir, target, &r.entries);
+        }
+        if let Some(p) = deletable.filter(|_| r.used_by.is_none()) {
             fs::remove_file(&p)?;
             r.deleted_file = Some(p);
         } else if fs::symlink_metadata(target).is_ok() {

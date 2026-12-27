@@ -167,7 +167,7 @@ pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<Pat
     let plain = |s: &str| s.replace("\\s", " ").replace(['\\', '"', '%'], "");
     let name = plain(file_name);
     let mut files = Vec::new();
-    let autostart = dirs.home.join(".config/autostart");
+    let autostart = dirs.config_home.join("autostart");
     for dir in dirs.app_dirs().iter().chain([&autostart]) {
         super::scanner::collect(dir, &mut files);
     }

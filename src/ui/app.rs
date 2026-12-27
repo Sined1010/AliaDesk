@@ -734,11 +734,8 @@ impl cosmic::Application for AppModel {
             },
             Message::ConfirmRemove => {}
             Message::RemovedAppImage(result) => {
-                let kept = result.as_ref().ok().and_then(|r| r.kept_file.clone());
-                let note = match kept {
-                    Some(p) => self.toast(fl!("kept-file", path = p.display().to_string())),
-                    None => Task::none(),
-                };
+                let kept = result.as_ref().ok().and_then(kept_text);
+                let note = kept.map_or_else(Task::none, |text| self.toast(text));
                 return Task::batch([note, self.done(result.map(drop))]);
             }
             Message::CloseDialog => {
@@ -1040,7 +1037,7 @@ impl AppModel {
             move |dirs| match plan {
                 Plan::Update(ms, e, chmod) => {
                     prepare(&e, chmod)?;
-                    ms.iter().try_for_each(|m| integration::update(m, &e))
+                    appimage::update(dirs, &ms, e)
                 }
                 Plan::Import(src, o) => {
                     let dir = appimage_dir(dir.as_deref(), &dirs.home);
@@ -1324,6 +1321,15 @@ fn overwrite_dialog(path: &std::path::Path) -> Element<'_, Message> {
         .into()
 }
 
+/// Why the AppImage is still there after "Alles entfernen".
+fn kept_text(r: &Removed) -> Option<String> {
+    let path = r.kept_file.as_ref()?.display().to_string();
+    Some(match &r.used_by {
+        Some(by) => fl!("kept-file-used", path = path, by = by.display().to_string()),
+        None => fl!("kept-file", path = path),
+    })
+}
+
 fn type_label(t: Type) -> String {
     match t {
         Type::AppImage => fl!("type-appimage"),
@@ -1381,7 +1387,12 @@ fn error_text(e: &CoreError) -> String {
         CoreError::Unfinished { kept, reason } => fl!(
             "error-unfinished",
             path = kept.display().to_string(),
-            reason = reason.as_str()
+            reason = error_text(reason)
+        ),
+        CoreError::Kept { path, reason } => fl!(
+            "error-kept",
+            path = path.display().to_string(),
+            reason = error_text(reason)
         ),
         CoreError::DesktopUnavailable => fl!("error-desktop-unavailable"),
         CoreError::Io(e) => fl!("error-io", reason = e.to_string()),
@@ -1667,6 +1678,12 @@ mod tests {
             error_text(&CoreError::Invalid(String::new())),
             fl!("error-invalid")
         );
+        let t = error_text(&CoreError::Kept {
+            path: "/apps/A.AppImage".into(),
+            reason: Box::new(CoreError::DesktopUnavailable),
+        });
+        assert!(t.contains("/apps/A.AppImage"), "{t}");
+        assert!(t.contains(&fl!("error-desktop-unavailable")), "{t}");
         let t = error_text(&CoreError::Invalid("no entry requested".into()));
         assert!(t.contains("no entry requested"), "{t}");
     }

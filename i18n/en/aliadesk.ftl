@@ -35,7 +35,8 @@ error-not-appimage = The file is not an AppImage.
 error-invalid = The entry is invalid.
 error-invalid-detail = The entry is invalid: { $detail }
 error-same-file = This is the same file.
-error-unfinished = Not all shortcuts were switched: { $reason }. The new version is at { $path }. Please save again.
+error-unfinished = Not all shortcuts were switched. The new version is at { $path }. Please save again. Reason: { $reason }
+error-kept = That did not work. Your file is now at { $path }. Reason: { $reason }
 error-desktop-unavailable = The desktop folder is not available.
 error-io = The file could not be read or written: { $reason }
 new-button = + New / AppImage
@@ -100,15 +101,16 @@ remove = Remove
 remove-title = Remove “{ $name }”?
 remove-body = The AliaDesk app menu entry and desktop shortcut are deleted. The target itself stays unchanged.
 remove-appimage-body =
-    This affects all AliaDesk entries that point to this AppImage file: { $path }
-    “Remove app menu entry only” deletes their app menu entries. “Remove everything” also deletes their desktop shortcuts and the file, if it lies in the AppImage folder.
+    This affects all entries AliaDesk created for this AppImage: { $path }
+    “Remove app menu entry only” deletes their app menu entries. “Remove everything” also deletes their desktop shortcuts and the file, if it lies in the AppImage folder and nothing else uses it.
 remove-menu-only = Remove app menu entry only
 remove-everything = Remove everything
 remove-everything-title = Remove everything?
 remove-everything-body =
-    All AliaDesk entries (app menu and desktop) that point to this file are deleted: { $path }
-    The file itself is only deleted if it lies in the AppImage folder. Otherwise it is kept.
+    All entries (app menu and desktop) that AliaDesk created for this AppImage are deleted: { $path }
+    The file itself is only deleted if it lies in the AppImage folder and nothing else uses it, such as an autostart entry. Otherwise it is kept.
 kept-file = File was kept: { $path }
+kept-file-used = File was kept: { $path }. It is still used by: { $by }
 pick-new-version = Choose new version …
 replace-title = Update “{ $name }”?
 replace-old = Old file: { $path }

@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 pub struct XdgDirs {
     pub home: PathBuf,
     pub data_home: PathBuf,
+    pub config_home: PathBuf,
     pub data_dirs: Vec<PathBuf>,
     pub extra_app_dirs: Vec<PathBuf>,
     pub desktop: Option<PathBuf>,
+    /// Names of the running desktop (`XDG_CURRENT_DESKTOP`); empty if unknown.
+    pub desktops: Vec<String>,
 }
 
 /// Absolute, non-empty path from an XDG variable; the spec calls anything else invalid.
@@ -17,11 +20,19 @@ fn absolute_env(name: &str) -> Option<PathBuf> {
     p.is_absolute().then_some(p)
 }
 
+/// The parts of a `:` separated list.
+fn names(list: &str) -> Vec<String> {
+    let parts = list.split(':').filter(|n| !n.is_empty());
+    parts.map(str::to_owned).collect()
+}
+
 impl XdgDirs {
     pub fn from_env() -> Self {
         // shortcut: an empty `home` (no home dir known) yields relative user dirs; callers must treat that as "no user dirs", upgrade if a headless mode is needed.
         let home = dirs::home_dir().unwrap_or_default();
         let data_home = absolute_env("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+        let config_home = absolute_env("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+        let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         let data_dirs = match std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty()) {
             Some(v) => std::env::split_paths(&v)
                 .filter(|p| p.is_absolute())
@@ -37,8 +48,10 @@ impl XdgDirs {
             desktop: dirs::desktop_dir(),
             home,
             data_home,
+            config_home,
             data_dirs,
             extra_app_dirs,
+            desktops: names(&desktops),
         }
     }
 
@@ -82,10 +95,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn desktop_names_are_split() {
+        assert_eq!(names("COSMIC"), ["COSMIC"]);
+        assert_eq!(names("pop:COSMIC"), ["pop", "COSMIC"]);
+        assert!(names("").is_empty());
+    }
+
+    #[test]
     fn app_dirs_order_and_dedup() {
         let x = XdgDirs {
             home: "/h".into(),
             data_home: "/h/.local/share".into(),
+            config_home: "/h/.config".into(),
             data_dirs: vec![
                 "/usr/share".into(),
                 "/h/.local/share".into(),
@@ -93,6 +114,7 @@ mod tests {
             ],
             extra_app_dirs: vec!["/usr/share/applications".into(), "/x/applications".into()],
             desktop: None,
+            desktops: vec![],
         };
         let want: Vec<PathBuf> = [
             "/h/.local/share/applications",

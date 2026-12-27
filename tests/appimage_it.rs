@@ -31,9 +31,11 @@ impl Fx {
         XdgDirs {
             home: self.p("home"),
             data_home: self.p("home/.local/share"),
+            config_home: self.p("home/cfg"),
             data_dirs: vec![],
             extra_app_dirs: vec![],
             desktop: Some(self.p("home/Desktop")),
+            desktops: vec![],
         }
     }
     fn ai_dir(&self) -> PathBuf {
@@ -282,6 +284,52 @@ fn remove_everything_keeps_file_outside_dir() {
     assert!(list_managed(&f.dirs()).is_empty());
 }
 
+/// The same rule as for a replaced file: what still uses the AppImage must not break.
+#[test]
+fn remove_everything_keeps_a_file_that_is_still_used() {
+    for case in ["autostart", "own launcher of another kind", "command"] {
+        let f = Fx::new();
+        let src = f.image("dl/App.AppImage");
+        let app = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move)).unwrap();
+        let user = match case {
+            "autostart" => {
+                let p = f.p("home/cfg/autostart/x.desktop");
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::write(
+                    &p,
+                    format!("[Desktop Entry]\nExec={}\n", app.appimage.display()),
+                )
+                .unwrap();
+                p
+            }
+            "command" => {
+                let p = f.p("home/.local/bin/app");
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                symlink(&app.appimage, &p).unwrap();
+                p
+            }
+            _ => {
+                let mut e = load(&list_managed(&f.dirs())[0]).unwrap();
+                e.name = "In terminal".into();
+                e.kind = Kind::Executable(app.appimage.clone());
+                create(&f.dirs(), &e, false, true).unwrap().remove(0)
+            }
+        };
+        let out = remove(
+            &f.dirs(),
+            &f.ai_dir(),
+            &app.appimage,
+            RemoveScope::Everything,
+        )
+        .unwrap();
+        assert_eq!(out.entries.len(), 2, "{case}");
+        assert_eq!(out.deleted_file, None, "{case}");
+        assert_eq!(out.kept_file, Some(app.appimage.clone()), "{case}");
+        assert_eq!(out.used_by, Some(user), "{case}");
+        assert!(app.appimage.exists(), "{case}");
+    }
+}
+
 #[test]
 fn remove_everything_keeps_symlink() {
     let f = Fx::new();
@@ -372,7 +420,10 @@ fn entry_failure_after_confirmed_replace_keeps_the_new_file() {
         o.desktop = false;
         o.overwrite_appimage = Overwrite::Confirmed;
         let e = import(&f.dirs(), &f.ai_dir(), &src, &o).unwrap_err();
-        assert!(e.to_string().contains("kept at"), "{pl:?}: {e}");
+        let CoreError::Kept { path, .. } = e else {
+            panic!("{pl:?}: {e:?}");
+        };
+        assert_eq!(path, fs::canonicalize(&target).unwrap(), "{pl:?}");
         assert_eq!(fs::read(&target).unwrap(), fake(2), "{pl:?}");
     }
 }
@@ -931,7 +982,7 @@ fn replace_keeps_old_file_for_autostart_links_and_escaped_names() {
         let u = Upd::named("My App-1.2.AppImage", "dl/My App-1.3.AppImage");
         let user = match case {
             "autostart" => {
-                let p = u.f.p("home/.config/autostart/x.desktop");
+                let p = u.f.p("home/cfg/autostart/x.desktop");
                 fs::create_dir_all(p.parent().unwrap()).unwrap();
                 fs::write(&p, entry(&format!("\"{}\"", u.old.display()))).unwrap();
                 p
@@ -1117,6 +1168,32 @@ fn replace_keeps_an_old_icon_another_launcher_still_uses() {
     import(&u.f.dirs(), &u.f.ai_dir(), &other, &o).unwrap();
     u.run(&u.new, Placement::Move, OldFile::Keep).unwrap();
     assert!(Path::new(&old_icon).exists());
+}
+
+/// "Reset" in the form of an AppImage: back to its own icon, as after an import.
+#[test]
+fn update_without_an_icon_takes_the_embedded_one() {
+    let u = Upd::with_icons(&with_icon(), &newer());
+    let embedded = icons(&u);
+    let chosen = u.f.p("home/my.png").display().to_string();
+    fs::write(&chosen, "x").unwrap();
+    let save = |icon: Option<String>| {
+        let mut e = load(&u.row()[0]).unwrap();
+        e.icon = icon;
+        update(&u.f.dirs(), &u.row(), e).unwrap();
+        icons(&u)
+    };
+    assert_eq!(save(Some(chosen.clone())), [chosen.clone(), chosen.clone()]);
+    assert!(
+        !Path::new(&embedded[0]).exists(),
+        "nothing uses it any more"
+    );
+    assert_eq!(save(None), embedded);
+    assert_eq!(fs::read(&embedded[0]).unwrap(), with_icon()[160..228]);
+    // the file is gone: saving still works
+    fs::remove_file(&u.old).unwrap();
+    save(None);
+    assert_eq!(load(&u.row()[0]).unwrap().icon, None);
 }
 
 /// Without a "delete" button the question has to say why.

@@ -35,7 +35,8 @@ error-not-appimage = Die Datei ist kein AppImage.
 error-invalid = Der Eintrag ist ungültig.
 error-invalid-detail = Der Eintrag ist ungültig: { $detail }
 error-same-file = Das ist dieselbe Datei.
-error-unfinished = Nicht alle Verknüpfungen wurden umgestellt: { $reason }. Die neue Version liegt unter { $path }. Bitte noch einmal speichern.
+error-unfinished = Nicht alle Verknüpfungen wurden umgestellt. Die neue Version liegt unter { $path }. Bitte noch einmal speichern. Grund: { $reason }
+error-kept = Das hat nicht geklappt. Deine Datei liegt jetzt unter { $path }. Grund: { $reason }
 error-desktop-unavailable = Der Desktop-Ordner ist nicht verfügbar.
 error-io = Datei konnte nicht gelesen oder geschrieben werden: { $reason }
 new-button = + Neu / AppImage
@@ -100,15 +101,16 @@ remove = Entfernen
 remove-title = „{ $name }“ entfernen?
 remove-body = Der App-Menü-Eintrag und die Desktop-Verknüpfung von AliaDesk werden gelöscht. Das Ziel selbst bleibt unverändert.
 remove-appimage-body =
-    Betroffen sind alle AliaDesk-Einträge, die auf diese AppImage-Datei zeigen: { $path }
-    „Nur App-Menü-Eintrag entfernen“ löscht ihre App-Menü-Einträge. „Alles entfernen“ löscht auch ihre Desktop-Verknüpfungen und die Datei, sofern sie im AppImage-Ordner liegt.
+    Betroffen sind alle Einträge, die AliaDesk für diese AppImage angelegt hat: { $path }
+    „Nur App-Menü-Eintrag entfernen“ löscht ihre App-Menü-Einträge. „Alles entfernen“ löscht auch ihre Desktop-Verknüpfungen und die Datei, sofern sie im AppImage-Ordner liegt und nichts anderes sie benutzt.
 remove-menu-only = Nur App-Menü-Eintrag entfernen
 remove-everything = Alles entfernen
 remove-everything-title = Alles entfernen?
 remove-everything-body =
-    Alle AliaDesk-Einträge (App-Menü und Desktop), die auf diese Datei zeigen, werden gelöscht: { $path }
-    Die Datei selbst wird nur gelöscht, wenn sie im AppImage-Ordner liegt. Sonst bleibt sie erhalten.
+    Alle Einträge (App-Menü und Desktop), die AliaDesk für diese AppImage angelegt hat, werden gelöscht: { $path }
+    Die Datei selbst wird nur gelöscht, wenn sie im AppImage-Ordner liegt und nichts anderes sie benutzt, etwa der Autostart. Sonst bleibt sie erhalten.
 kept-file = Datei wurde behalten: { $path }
+kept-file-used = Datei wurde behalten: { $path }. Sie wird noch benutzt von: { $by }
 pick-new-version = Neue Version wählen …
 replace-title = „{ $name }“ aktualisieren?
 replace-old = Alte Datei: { $path }

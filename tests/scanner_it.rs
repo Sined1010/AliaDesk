@@ -28,12 +28,14 @@ impl Fx {
         XdgDirs {
             home: self.p("home"),
             data_home: self.p("home/.local/share"),
+            config_home: self.p("home/.config"),
             data_dirs: vec![self.p("usr/share")],
             extra_app_dirs: vec![
                 self.p("var/lib/flatpak/exports/share/applications"),
                 self.p("var/lib/snapd/desktop/applications"),
             ],
             desktop: None,
+            desktops: vec!["pop".into(), "COSMIC".into()],
         }
     }
     fn scan(&self) -> Vec<AppEntry> {
@@ -145,6 +147,41 @@ fn localized_name() {
     );
     let r = scan(&fx.dirs(), &["de".to_string()]);
     assert_eq!(r[0].name, "Rechner");
+}
+
+/// The parser library panics on this one, which used to leave the whole list empty.
+#[test]
+fn a_file_the_parser_panics_on_is_skipped() {
+    let fx = Fx::new();
+    let bad = app("Bad", "X-Ubuntu-Gettext-Domain=\0z\n");
+    fx.put(&format!("{SYS}/bad.desktop"), &bad);
+    fx.put(&format!("{SYS}/ok.desktop"), &app("Ok", ""));
+    let ids: Vec<_> = fx.scan().into_iter().map(|a| a.id).collect();
+    assert_eq!(ids, ["ok.desktop"]);
+}
+
+#[test]
+fn apps_for_other_desktops_are_hidden() {
+    let fx = Fx::new();
+    for (id, extra) in [
+        ("a", "OnlyShowIn=GNOME;Unity;\n"),
+        ("b", "OnlyShowIn=COSMIC\n"),
+        ("c", "NotShowIn=KDE;COSMIC;\n"),
+        ("d", "NotShowIn=KDE;\n"),
+    ] {
+        fx.put(&format!("{SYS}/{id}.desktop"), &app(id, extra));
+    }
+    let hidden = |d: &XdgDirs| -> Vec<bool> { scan(d, &[]).iter().map(|a| a.hidden).collect() };
+    assert_eq!(hidden(&fx.dirs()), [true, false, true, false]);
+    let unknown = XdgDirs {
+        desktops: vec![],
+        ..fx.dirs()
+    };
+    assert_eq!(
+        hidden(&unknown),
+        [false; 4],
+        "unknown desktop: hide nothing"
+    );
 }
 
 #[test]

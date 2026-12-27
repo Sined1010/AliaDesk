@@ -552,7 +552,7 @@ pub fn view<'a>(
     col = col
         .push(widget::text::heading(fl!("icon")))
         .push(widget::text::body(d.icon.clone().unwrap_or_else(|| {
-            if new && d.ty == Type::AppImage {
+            if d.ty == Type::AppImage {
                 fl!("icon-auto")
             } else {
                 fl!("icon-default")

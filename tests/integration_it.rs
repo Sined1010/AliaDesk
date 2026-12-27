@@ -27,9 +27,11 @@ impl Fx {
         XdgDirs {
             home: self.p("home"),
             data_home: self.p("home/.local/share"),
+            config_home: self.p("home/.config"),
             data_dirs: vec![],
             extra_app_dirs: vec![],
             desktop: Some(self.p("home/Desktop")),
+            desktops: vec![],
         }
     }
     fn app(&self, id: &str) -> AppEntry {

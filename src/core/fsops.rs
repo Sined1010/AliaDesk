@@ -270,10 +270,10 @@ pub(crate) fn move_with(
             }
             if let Err(e) = rename(&tmp, dst) {
                 // src is gone: tmp holds the only copy, so it stays and the user learns where
-                return Err(CoreError::Invalid(format!(
-                    "{e}; the file was kept at {}",
-                    tmp.display()
-                )));
+                return Err(CoreError::Kept {
+                    path: tmp,
+                    reason: Box::new(e.into()),
+                });
             }
             sync_dir(parent_of(dst))?;
             gone?; // src vanished on its own: dst is published, still report it
@@ -517,6 +517,21 @@ mod tests {
         assert_eq!(fs::read(&t).unwrap(), b"old");
         assert_eq!(fs::read(&s).unwrap(), b"new");
         assert!(no_tmp_left(d.path()));
+    }
+
+    /// The source is gone by then, so the error must lead to the only copy.
+    #[test]
+    fn failed_last_step_of_a_move_names_the_kept_file() {
+        let d = tempdir().unwrap();
+        let (s, t) = (d.path().join("s"), d.path().join("t"));
+        fs::write(&s, b"only").unwrap();
+        let fail = |_: &Path, _: &Path| Err(ErrorKind::PermissionDenied.into());
+        let link = |a: &Path, b: &Path| fs::hard_link(a, b);
+        let r = move_with(&s, &t, Overwrite::Confirmed, uid_of(d.path()), link, fail);
+        let Err(CoreError::Kept { path, .. }) = r else {
+            panic!("{r:?}");
+        };
+        assert_eq!(fs::read(path).unwrap(), b"only");
     }
 
     #[test]
