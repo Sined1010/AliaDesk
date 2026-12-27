@@ -173,18 +173,28 @@ fn part_of_name(c: char) -> bool {
 /// enough, since a folder can be spelled in many ways; if both files have the same name, the
 /// full path counts. Unreadable counts as yes: the answer decides about deleting `old`.
 pub fn still_names(launcher: &Path, old: &Path, new: &Path) -> bool {
-    let needle = match old.file_name() {
-        Some(n) if old.file_name() != new.file_name() => format!("/{}", n.to_string_lossy()),
-        _ => old.to_string_lossy().into_owned(),
-    };
-    let needle = plain(&needle);
+    let by_name = old.file_name().filter(|n| Some(*n) != new.file_name());
+    let needle = plain(&by_name.unwrap_or(old.as_os_str()).to_string_lossy());
+    let new = plain(&new.to_string_lossy());
     let names = |line: &str| {
         let line = plain(line);
-        !line.trim_start().starts_with('#')
+        let key = line.split('=').next().unwrap_or_default().trim();
+        // a program can be named without its folder
+        let program = key == "Exec" || key == "TryExec";
+        !key.starts_with('#')
             && line.match_indices(&needle).any(|(i, _)| {
-                // a file name may follow any folder, a full path must not be the end of another
-                (needle.rfind('/') == Some(0) || !line[..i].ends_with(part_of_name))
-                    && !line[i + needle.len()..].starts_with(part_of_name)
+                let (before, end) = (&line[..i], i + needle.len());
+                let begins = match by_name {
+                    Some(_) => before.ends_with('/') || program && before.ends_with(['=', ' ']),
+                    None => !before.ends_with(part_of_name),
+                };
+                let ends = !line[end..].starts_with(|c| c == '/' || part_of_name(c));
+                // the old name can be a part of the new path
+                let in_new = || {
+                    line.match_indices(&new)
+                        .any(|(n, _)| n <= i && end <= n + new.len())
+                };
+                begins && ends && !in_new()
             })
     };
     fs::read(launcher).map_or(true, |b| String::from_utf8_lossy(&b).lines().any(names))

@@ -544,6 +544,19 @@ fn still_names_sees_every_spelling_of_a_path() {
     assert!(hit("Exec=\"/x/App\" -n", "/x/App", "/x/Neu"));
     assert!(hit("Exec=a --file=/x//App", "/x/App", "/x/Neu"));
     assert!(!hit("Exec=\"/x/App-1.3\"", "/x/App", "/x/App-1.3"));
+    // a bare name is found through PATH, but a title is no file
+    assert!(hit("TryExec=App-1.AppImage", "/x/App-1.AppImage", "/x/N"));
+    assert!(hit(
+        "Exec=\"App-1.AppImage\" -n",
+        "/x/App-1.AppImage",
+        "/x/N"
+    ));
+    assert!(!hit("Name=App", "/x/App", "/x/N"));
+    // the old name inside the new path is not the old file
+    assert!(!hit("Exec=\"/x/App 1.8\"", "/x/App", "/x/App 1.8"));
+    assert!(!hit("Exec=\"/x/App/App-1.8\"", "/x/App", "/x/App/App-1.8"));
+    assert!(hit("TryExec=/x/App", "/x/App", "/x/App 1.8"));
+    assert!(hit("TryExec=/x/App 1.8", "/x/App 1.8", "/x/App"));
     // same file name in another folder: only the full path tells them apart
     assert!(hit("TryExec=/x/App", "/x/App", "/y/x/App"));
     assert!(!hit("Exec=\"/y/x/App\"", "/x/App", "/y/x/App"));
