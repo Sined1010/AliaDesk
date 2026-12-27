@@ -250,12 +250,17 @@ impl Visible {
                             move |_, &index| {
                                 let row = &rows[index];
                                 let toggling = pending == Some(row.app.id.as_str());
+                                let space = cosmic::theme::spacing();
                                 let mut item = widget::list_column();
                                 if compact {
-                                    let space = cosmic::theme::spacing();
                                     item = item.list_item_padding([space.space_xxs, space.space_s]);
                                 }
-                                item.add(view(row, enabled, idle, toggling, compact)).into()
+                                // not `List::spacing`: it moves the click areas off the rows
+                                widget::container(
+                                    item.add(view(row, enabled, idle, toggling, compact)),
+                                )
+                                .padding(cosmic::iced::padding::bottom(space.space_xxs))
+                                .into()
                             },
                         ))
                     },
@@ -489,6 +494,26 @@ pub(super) mod tests {
             right = bounds.x + bounds.width;
         }
         assert!(right <= limits.max().width);
+    }
+
+    #[test]
+    fn rows_do_not_touch() {
+        let renderer = renderer();
+        let entries = rows(vec![app("a", "/a"), app("b", "/b")], &[]);
+        let height = |mut e: Element<'_, Message>| {
+            let limits = layout::Limits::new(Size::ZERO, Size::new(1100., f32::INFINITY));
+            let mut tree = Tree::new(&e);
+            let node = e.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            node.size().height
+        };
+        let card = widget::list_column().add(view(&entries[0], true, true, false, false));
+        let gap = f32::from(cosmic::theme::spacing().space_xxs);
+        assert!(gap > 0.);
+        let visible = Visible::new(&[0, 1]);
+        assert_eq!(
+            height(visible.view(&entries, true, true, None)),
+            2. * (height(card.into()) + gap)
+        );
     }
 
     #[test]
