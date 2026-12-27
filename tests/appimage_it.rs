@@ -479,6 +479,13 @@ fn with_icon() -> Vec<u8> {
     image
 }
 
+// Like `with_icon`, with another pixel (data, checksum) in the PNG.
+fn with_other_icon() -> Vec<u8> {
+    let mut image = with_icon();
+    image[201..216].copy_from_slice(&[120, 218, 99, 96, 252, 15, 0, 1, 4, 1, 1, 86, 223, 163, 184]);
+    image
+}
+
 // Like `with_icon`, but `.DirIcon` is a symlink to `icon.png`, as in real AppImages.
 fn with_symlinked_icon() -> Vec<u8> {
     let mut image = with_icon();
@@ -628,6 +635,19 @@ impl Upd {
         Self {
             old: r.appimage,
             new,
+            f,
+        }
+    }
+    fn with_icons(old: &[u8], new: &[u8]) -> Self {
+        let f = Fx::new();
+        let src = f.image("dl/old/App-1.2.AppImage");
+        fs::write(&src, old).unwrap();
+        let r = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move)).unwrap();
+        let path = f.image("dl/App-1.3.AppImage");
+        fs::write(&path, new).unwrap();
+        Self {
+            old: r.appimage,
+            new: path,
             f,
         }
     }
@@ -1055,6 +1075,48 @@ fn replace_keeps_the_kind_and_terminal_of_the_edited_launcher() {
     let after = load(&find()).unwrap();
     assert_eq!(after.kind, Kind::Executable(r.appimage));
     assert!(after.terminal);
+}
+
+fn icons(u: &Upd) -> Vec<String> {
+    let all = list_managed(&u.f.dirs());
+    all.iter().map(|m| m.icon.clone().unwrap()).collect()
+}
+
+/// An icon AliaDesk took from the old AppImage follows the new version, for every launcher.
+#[test]
+fn replace_takes_the_icon_of_the_new_version() {
+    let u = Upd::with_icons(&with_icon(), &with_other_icon());
+    let before = icons(&u);
+    assert!(before.len() == 2 && before[0] == before[1]);
+    u.run(&u.new, Placement::Move, OldFile::Keep).unwrap();
+    let after = icons(&u);
+    assert_eq!(after.len(), 2);
+    for i in &after {
+        assert_eq!(fs::read(i).unwrap(), with_other_icon()[160..228]);
+    }
+    assert!(!Path::new(&before[0]).exists(), "nothing uses it any more");
+}
+
+#[test]
+fn replace_keeps_the_saved_icon_if_the_new_version_has_none() {
+    let u = Upd::with_icons(&with_icon(), &newer());
+    let before = icons(&u);
+    u.run(&u.new, Placement::Move, OldFile::Keep).unwrap();
+    assert_eq!(icons(&u), before);
+    assert_eq!(fs::read(&before[0]).unwrap(), with_icon()[160..228]);
+}
+
+#[test]
+fn replace_keeps_an_old_icon_another_launcher_still_uses() {
+    let u = Upd::with_icons(&with_icon(), &with_other_icon());
+    let old_icon = icons(&u).remove(0);
+    let other = u.f.image("dl/Other.AppImage");
+    fs::write(&other, with_icon()).unwrap();
+    let mut o = opts(Placement::Move);
+    o.name = "Other".into();
+    import(&u.f.dirs(), &u.f.ai_dir(), &other, &o).unwrap();
+    u.run(&u.new, Placement::Move, OldFile::Keep).unwrap();
+    assert!(Path::new(&old_icon).exists());
 }
 
 /// Without a "delete" button the question has to say why.

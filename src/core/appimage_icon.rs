@@ -2,6 +2,7 @@
 //! Read a Type 2 AppImage through its already checked descriptor. Archive paths
 //! are only looked up inside SquashFS and never used as host file names.
 use super::{
+    appimage::same_path,
     fsops::{Overwrite, ensure_dir, reject_symlink, write_atomic},
     integration,
     paths::XdgDirs,
@@ -178,6 +179,13 @@ pub(super) fn save(file: &File, dirs: &XdgDirs) -> Option<String> {
         }
     }
     path.to_str().map(str::to_owned)
+}
+
+/// Whether an icon value points into our icon folder, so it came from an AppImage. The file
+/// itself may be gone.
+pub(super) fn is_saved(dirs: &XdgDirs, icon: &str) -> bool {
+    let parent = Path::new(icon).parent();
+    parent.is_some_and(|p| same_path(p, &dirs.data_home.join(DIR)))
 }
 
 /// Deletes a saved icon once no entry of ours uses it. Best effort. The value comes from a

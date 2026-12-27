@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! AppImage lifecycle. Files are inspected for their header and optional icon, never executed.
 use super::{
+    appimage_icon,
     entry::{Kind, NewEntry},
     error::{CoreError, Result},
     fsops::{
@@ -118,7 +119,7 @@ pub fn import(
             }
         }
         if entry.icon.is_none() {
-            entry.icon = super::appimage_icon::save(&src_file, dirs);
+            entry.icon = appimage_icon::save(&src_file, dirs);
         }
         integration::create(dirs, &entry, o.desktop, o.menu)
     })();
@@ -377,16 +378,24 @@ pub fn replace(
         if o.make_executable {
             make_executable(&target)?;
         }
+        // an icon taken from the old version follows the new one, a chosen icon stays
+        let auto = |e: &NewEntry| {
+            let icon = e.icon.as_deref();
+            icon.is_none_or(|i| appimage_icon::is_saved(dirs, i))
+        };
         let icon = todo
             .iter()
-            .any(|(_, e)| e.icon.is_none())
-            .then(|| super::appimage_icon::save(&new_file, dirs))
+            .any(|(_, e)| auto(e))
+            .then(|| appimage_icon::save(&new_file, dirs))
             .flatten();
         for (m, e) in &mut todo {
-            if e.icon.is_none() {
+            if icon.is_some() && auto(e) {
                 e.icon.clone_from(&icon);
             }
             integration::update(m, e)?;
+        }
+        for old in todo.iter().filter_map(|(m, _)| m.icon.as_deref()) {
+            appimage_icon::forget(dirs, old);
         }
         Ok(())
     })();
