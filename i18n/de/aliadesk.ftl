@@ -118,7 +118,7 @@ replace-makes-executable = Sie bleibt an ihrem Ort und wird, falls nötig, ausf�
 replace-running = Wird aktualisiert …
 replace-unchecked = AliaDesk prüft nicht, woher die neue Datei stammt und ob sie startet.
 replace-question = Soll die alte Version danach gelöscht werden? Gelöscht wird endgültig.
-replace-stays = Die alte Datei bleibt liegen, denn AliaDesk löscht nur Dateien im AppImage-Ordner.
+replace-stays = Die alte Datei bleibt liegen, denn AliaDesk löscht nur echte AppImages in einem AppImage-Ordner, in den nicht jeder schreiben darf.
 replace-keep = Alte behalten
 replace-delete = Alte löschen
 replace-confirm = Aktualisieren
@@ -131,6 +131,8 @@ notices-updates =
         [one] 1 neue Version
        *[other] { $count } neue Versionen
     }
+notices-open = aufgeklappt
+notices-closed = zugeklappt
 target-missing = Nicht gefunden: { $path }
 app-not-installed = App nicht gefunden, vermutlich deinstalliert
 notices-problems =

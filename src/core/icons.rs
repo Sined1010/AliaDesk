@@ -14,10 +14,11 @@ pub enum IconCheck {
 
 pub fn check_icon(value: &str) -> IconCheck {
     if !value.contains('/') {
-        // the cache makes every load after the first one fast; the icon may be gone since
-        return match freedesktop_icons::lookup(value).with_cache().find() {
-            Some(p) if p.exists() => IconCheck::Theme(value.to_owned()),
-            _ => IconCheck::Missing(PathBuf::from(value)),
+        // the cache makes every load after the first one fast
+        let cached = freedesktop_icons::lookup(value).with_cache().find();
+        return match alive(cached, || freedesktop_icons::lookup(value).find()) {
+            Some(_) => IconCheck::Theme(value.to_owned()),
+            None => IconCheck::Missing(PathBuf::from(value)),
         };
     }
     let p = Path::new(value);
@@ -32,6 +33,14 @@ pub fn check_icon(value: &str) -> IconCheck {
         Some("svg" | "png" | "xpm") => IconCheck::File(p.to_path_buf()),
         None if extensionless_png(p) => IconCheck::File(p.to_path_buf()),
         _ => IconCheck::Unsupported(p.to_path_buf()),
+    }
+}
+
+/// The cached path of an icon, or a new search if an update of the app moved the file.
+pub fn alive(cached: Option<PathBuf>, search: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    match cached {
+        Some(p) if !p.exists() => search(),
+        p => p,
     }
 }
 
@@ -61,6 +70,18 @@ pub fn icon_or_fallback(value: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_icon_is_searched_again() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, new) = (t.path().join("old.png"), t.path().join("new.svg"));
+        std::fs::write(&new, "").unwrap();
+        let again = || Some(new.clone());
+        assert_eq!(alive(Some(old.clone()), again), Some(new.clone()));
+        std::fs::write(&old, "").unwrap();
+        assert_eq!(alive(Some(old.clone()), || panic!()), Some(old));
+        assert_eq!(alive(None, || panic!()), None, "not found stays cheap");
+    }
 
     #[test]
     fn extensionless_png() {

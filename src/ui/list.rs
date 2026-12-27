@@ -48,7 +48,15 @@ impl Row {
             if self.icon.starts_with('/') {
                 widget::icon::from_path(self.icon.clone().into())
             } else {
-                widget::icon::from_name(self.icon.as_str()).handle()
+                let named = widget::icon::from_name(self.icon.as_str());
+                // libcosmic has a cache of its own
+                match named.clone().path() {
+                    Some(p) if !p.exists() => match freedesktop_icons::lookup(&self.icon).find() {
+                        Some(p) => widget::icon::from_path(p),
+                        None => named.handle(),
+                    },
+                    _ => named.handle(),
+                }
             }
         })
     }
@@ -122,6 +130,11 @@ pub fn notices(rows: &[Row], open: bool, idle: bool) -> Option<Element<'_, Messa
     .padding([space.space_xxs, space.space_s])
     .width(Length::Fill)
     .name(title)
+    .description(if open {
+        fl!("notices-open")
+    } else {
+        fl!("notices-closed")
+    })
     .on_press(Message::ToggleNotices);
     let entries = open.then(|| {
         let entries = rows.iter().filter_map(|row| {

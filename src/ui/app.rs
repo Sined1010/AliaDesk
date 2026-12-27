@@ -320,15 +320,23 @@ impl cosmic::Application for AppModel {
                 self.pending_toggle.is_some(),
             )
         };
-        let content = widget::column::with_capacity(5)
-            .push_maybe(banner.map(|b| {
+        // Always there, even if empty: libcosmic panics when the search field, a widget with
+        // a fixed id, moves to another position in its column.
+        let banner: Element<_> = match banner {
+            Some(b) => widget::container(
                 widget::container(widget::text::body(b))
                     .class(cosmic::theme::Container::custom(
                         widget::warning::warning_container,
                     ))
                     .padding(space.space_xs)
-                    .width(Length::Fill)
-            }))
+                    .width(Length::Fill),
+            )
+            .padding(cosmic::iced::padding::bottom(space.space_s))
+            .into(),
+            None => widget::Space::new().into(),
+        };
+        // in a column of its own: the list keeps its scroll position
+        let head = widget::column::with_capacity(3)
             .push(
                 widget::search_input(fl!("search-placeholder"), &self.query)
                     .id(widget::Id::new(SEARCH_ID))
@@ -337,8 +345,14 @@ impl cosmic::Application for AppModel {
             )
             .push(super::filter_bar::view(&self.filters))
             .push_maybe(list::notices(&self.rows, self.notices_open, !self.busy))
+            .spacing(space.space_s);
+        let page = widget::column::with_capacity(2)
+            .push(head)
             .push(list)
-            .spacing(space.space_s)
+            .spacing(space.space_s);
+        let content = widget::column::with_capacity(2)
+            .push(banner)
+            .push(page)
             .padding(space.space_s);
         // Copy only: with Move the file manager could delete the file afterwards.
         let content = widget::dnd_destination(content, vec!["text/uri-list".into()])
@@ -1531,6 +1545,84 @@ mod tests {
         app.notices_open = true;
         let _ = app.update(Message::SetFilter(app.filters.active()));
         assert!(!app.notices_open);
+    }
+
+    /// Nothing may jump or panic when the banner or the notices come and go.
+    #[test]
+    fn banner_and_notices_come_and_go_around_the_list() {
+        use cosmic::iced::advanced::widget::{
+            Id, Operation, operation::Scrollable, operation::scrollable,
+        };
+        use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+        use cosmic::iced::{Rectangle, Size, Vector};
+        struct Place(f32, Option<f32>);
+        impl Operation for Place {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn scrollable(
+                &mut self,
+                _: Option<&Id>,
+                _: Rectangle,
+                _: Rectangle,
+                translation: Vector,
+                state: &mut dyn Scrollable,
+            ) {
+                self.0 = translation.y;
+                if let Some(y) = self.1 {
+                    state.scroll_to(scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(y),
+                    });
+                }
+            }
+        }
+        let (mut app, _) = AppModel::start(cosmic::Core::default(), None);
+        app.rows = (0..80)
+            .map(|i| Row {
+                app: crate::core::entry::AppEntry {
+                    id: format!("{i}"),
+                    name: format!("{i}"),
+                    comment: None,
+                    icon: None,
+                    format: crate::core::entry::Format::System,
+                    hidden: false,
+                    path: format!("/{i}").into(),
+                },
+                icon: String::new(),
+                handle: Default::default(),
+                own: true,
+                update: None,
+                problem: None,
+                menu: None,
+                desktop: None,
+            })
+            .collect();
+        app.status = Some(DesktopStatus::Missing(None));
+        app.refresh_list();
+        let mut renderer = list::tests::renderer();
+        let mut cache = Some(Cache::new());
+        // built like in the running app, which also keeps the state of named widgets
+        let mut place = |app: &AppModel, to: Option<f32>| {
+            let size = Size::new(900., 600.);
+            let old = cache.take().unwrap();
+            let mut ui = UserInterface::build(app.view(), size, old, &mut renderer);
+            let mut op = Place(-1., to);
+            ui.operate(&renderer, &mut op);
+            cache = Some(ui.into_cache());
+            op.0
+        };
+        place(&app, Some(900.));
+        assert_eq!(place(&app, None), 900.);
+        app.rows[70].problem = Some(list::Problem::NotInstalled);
+        assert_eq!(place(&app, None), 900., "a first notice");
+        app.rows[70].problem = None;
+        assert_eq!(place(&app, None), 900., "the last one is gone");
+        app.status = Some(DesktopStatus::Ready("/h/Desktop".into()));
+        assert_eq!(place(&app, None), 900., "the banner is gone");
+        app.status = Some(DesktopStatus::Missing(None));
+        app.rows[70].problem = Some(list::Problem::NotInstalled);
+        assert_eq!(place(&app, None), 900., "both at once");
     }
 
     #[test]
