@@ -6,7 +6,7 @@ use super::{
     error::{CoreError, Result},
     escape::split_exec_unescaped,
     fsops::{Overwrite, is_managed, reject_symlink, remove_managed, write_atomic},
-    generator::{TERMINAL_WRAP, render, render_copy},
+    generator::{TERMINAL_WRAP, merge, render, render_copy},
     icons::FALLBACK_ICON,
     paths::XdgDirs,
     sanitize::{sanitize_file_name, slug, validate_url},
@@ -313,7 +313,11 @@ pub fn copy_to_desktop(dirs: &XdgDirs, menu: &Managed) -> Result<PathBuf> {
         .file_name()
         .ok_or_else(|| CoreError::Invalid("file name".into()))?;
     let target = d.join(name);
-    let text = render(&load(menu)?)?;
+    let text = merge(
+        &render(&load(menu)?)?,
+        &fs::read_to_string(&menu.path)?,
+        None,
+    )?;
     write_atomic(
         &target,
         text.as_bytes(),
@@ -323,16 +327,31 @@ pub fn copy_to_desktop(dirs: &XdgDirs, menu: &Managed) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// Saves the fields of the form. Lines added by hand stay, and those that name the started
+/// file follow it.
 pub fn update(m: &Managed, e: &NewEntry) -> Result<()> {
-    overwrite(m, &render(e)?)
+    let text = render(e)?;
+    check_ours(m)?;
+    let to = match &e.kind {
+        Kind::AppImage(p) | Kind::Executable(p) | Kind::Open(p) => Some(p.as_path()),
+        Kind::Url(_) => None,
+    };
+    let from = m.exec_target.as_deref().filter(|p| p.is_absolute());
+    let moved = from.zip(to).filter(|(from, to)| from != to);
+    overwrite(m, &merge(&text, &fs::read_to_string(&m.path)?, moved)?)
 }
 
-/// Only a file that is still ours is replaced.
-fn overwrite(m: &Managed, text: &str) -> Result<()> {
+fn check_ours(m: &Managed) -> Result<()> {
     reject_symlink(&m.path)?;
     if !is_managed(&m.path) {
         return Err(CoreError::NotManaged(m.path.clone()));
     }
+    Ok(())
+}
+
+/// Only a file that is still ours is replaced.
+fn overwrite(m: &Managed, text: &str) -> Result<()> {
+    check_ours(m)?;
     write_atomic(
         &m.path,
         text.as_bytes(),
