@@ -83,7 +83,7 @@ AliaDesk uses [libcosmic](https://github.com/pop-os/libcosmic), the toolkit of t
 Open a terminal and run this line. It downloads AliaDesk and installs it; `sudo` asks for your password.
 
 ```sh
-curl -fLO https://github.com/Sined1010/AliaDesk/releases/download/v0.1.0/aliadesk_0.1.0-1_amd64.deb && sudo apt install ./aliadesk_0.1.0-1_amd64.deb
+curl -fLO https://github.com/Sined1010/AliaDesk/releases/download/v0.2.0/aliadesk_0.2.0-1_amd64.deb && sudo apt install ./aliadesk_0.2.0-1_amd64.deb
 ```
 
 You can also download the `.deb` and `SHA256SUMS` from the [latest release](https://github.com/Sined1010/AliaDesk/releases/latest), check the file and install it yourself:
