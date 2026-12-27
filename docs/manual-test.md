@@ -53,7 +53,7 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 ## Installierte Apps und Einstellungen
 
 21. **Installierte App:** Bei z. B. Firefox den Schalter „Auf Desktop“ einschalten. Auf dem Schreibtisch erscheint eine Kopie mit dem Namen der App. Ausschalten, und die Kopie ist weg. Das Original in `/usr/share/applications` bleibt unberührt.
-    - Die Maus nach dem Klick stillhalten. Der Schalter gleitet bis zum Ende. Bei einem Fehler kehrt er zum ursprünglichen Stand zurück.
+    - Die Maus nach dem Klick stillhalten. Der Schalter gleitet bis zum Ende, die anderen Zeilen und Knöpfe flackern nicht. Bei einem Fehler kehrt er zum ursprünglichen Stand zurück.
     - **Fremde Datei im Weg** – Nur im getrennten Testprofil eine neue Datei mit dem Namen des Starters anlegen, etwa mit `(set -C && echo fremd > ~/Schreibtisch/firefox.desktop)`. Falls das Anlegen fehlschlägt, abbrechen und die vorhandene Datei unberührt lassen. Den Schalter einschalten. Die Meldung „Datei existiert bereits“ zeigt den Pfad. Die Datei enthält weiterhin `fremd`. Danach nur die selbst angelegte Testdatei entfernen.
 22. **Suche und Filter:**
     - Schnell zwischen mehreren Filtern wechseln. Sieben gleich breite Felder bleiben sichtbar. Alle Symbole bleiben sichtbar. Nur die aktive Auswahl zeigt zusätzlich den Namen und die Akzentfarbe. Die kurze Überblendung muss beim letzten Filter enden. Bei hellem und dunklem Design, schmalem und breitem Fenster, auf Deutsch und Englisch prüfen. Auch mit Tab und Pfeiltasten testen.

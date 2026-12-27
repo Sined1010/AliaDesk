@@ -485,9 +485,7 @@ fn view(
                 .duration(super::SWITCH_TIME)
                 .spacing(8)
                 .label(fl!("toggle-desktop"))
-                .on_toggle_maybe(
-                    (enabled || toggling).then_some(move |on| Message::Toggle(id.clone(), on)),
-                ),
+                .on_toggle_maybe(enabled.then_some(move |on| Message::Toggle(id.clone(), on))),
         )
         .spacing(if compact {
             space.space_xxs

@@ -201,7 +201,7 @@ impl cosmic::Application for AppModel {
     fn header_start(&self) -> Vec<Element<'_, Self::Message>> {
         vec![
             widget::button::suggested(fl!("new-button"))
-                .on_press_maybe((!self.busy).then_some(Message::OpenNew))
+                .on_press_maybe(self.idle().then_some(Message::OpenNew))
                 .into(),
         ]
     }
@@ -219,7 +219,7 @@ impl cosmic::Application for AppModel {
             tip(
                 "view-refresh-symbolic",
                 fl!("reload"),
-                (!self.busy).then_some(Message::Reload),
+                self.idle().then_some(Message::Reload),
             ),
             tip(
                 "open-menu-symbolic",
@@ -246,7 +246,7 @@ impl cosmic::Application for AppModel {
                 self.scan.as_deref(),
                 self.dir_error.as_deref(),
                 self.system_downloads.as_deref(),
-                self.busy,
+                !self.idle(),
             ),
             Message::ToggleSettings,
         )
@@ -284,7 +284,7 @@ impl cosmic::Application for AppModel {
 
     fn view(&self) -> Element<'_, Self::Message> {
         let space = cosmic::theme::spacing();
-        let enabled = !self.busy && matches!(self.status, Some(DesktopStatus::Ready(_)));
+        let enabled = self.idle() && matches!(self.status, Some(DesktopStatus::Ready(_)));
         let banner = match &self.status {
             Some(DesktopStatus::Missing(None)) => Some(fl!("banner-desktop-missing")),
             Some(DesktopStatus::Missing(Some(p))) => Some(fl!(
@@ -314,7 +314,7 @@ impl cosmic::Application for AppModel {
                 widget::scrollable(self.visible.view(
                     &self.rows,
                     enabled,
-                    !self.busy,
+                    self.idle(),
                     self.pending_toggle.as_deref(),
                 ))
                 .height(Length::Fill)
@@ -346,7 +346,7 @@ impl cosmic::Application for AppModel {
                     .on_clear(Message::Search(String::new())),
             )
             .push(super::filter_bar::view(&self.filters))
-            .push_maybe(list::notices(&self.rows, self.notices_open, !self.busy))
+            .push_maybe(list::notices(&self.rows, self.notices_open, self.idle()))
             .spacing(space.space_s);
         let page = widget::column::with_capacity(2)
             .push(head)
@@ -1119,6 +1119,12 @@ impl AppModel {
         }));
     }
 
+    /// Buttons and switches look usable. A desktop switch takes a moment only: locking them
+    /// all meanwhile would flicker, and `update` ignores what is clicked until it is done.
+    fn idle(&self) -> bool {
+        !self.busy || self.pending_toggle.is_some()
+    }
+
     fn row(&self, id: &str) -> Option<Row> {
         self.rows.iter().find(|r| r.app.id == id).cloned()
     }
@@ -1432,7 +1438,11 @@ fn escape_message(
 mod tests {
     use super::*;
     use cosmic::Application;
+    use cosmic::iced::advanced::{clipboard, renderer::Headless, renderer::Style};
+    use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+    use cosmic::iced::{Color, Size, mouse::Cursor, window};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
 
     #[test]
     fn escape_cancels_the_innermost_layer() {
@@ -1588,8 +1598,7 @@ mod tests {
         use cosmic::iced::advanced::widget::{
             Id, Operation, operation::Scrollable, operation::scrollable,
         };
-        use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-        use cosmic::iced::{Rectangle, Size, Vector};
+        use cosmic::iced::{Rectangle, Vector};
         struct Place(f32, Option<f32>);
         impl Operation for Place {
             fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
@@ -1658,6 +1667,94 @@ mod tests {
         app.status = Some(DesktopStatus::Missing(None));
         app.rows[70].problem = Some(list::Problem::NotInstalled);
         assert_eq!(place(&app, None), 900., "both at once");
+    }
+
+    /// One frame of the window, built anew like after every message.
+    fn frame(app: &AppModel, cache: &mut Cache, now: Instant) -> Vec<u8> {
+        let mut renderer = list::tests::renderer();
+        let size = Size::new(900., 400.);
+        let old = std::mem::take(cache);
+        let mut ui = UserInterface::build(app.view(), size, old, &mut renderer);
+        let _ = ui.update(
+            &[Event::Window(window::Event::RedrawRequested(now))],
+            Cursor::Unavailable,
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut Vec::new(),
+        );
+        let style = Style {
+            icon_color: Color::WHITE,
+            text_color: Color::WHITE,
+            scale_factor: 1.0,
+        };
+        ui.draw(
+            &mut renderer,
+            &cosmic::Theme::dark(),
+            &style,
+            Cursor::Unavailable,
+        );
+        *cache = ui.into_cache();
+        renderer.screenshot(Size::new(900, 400), 1.0, Color::BLACK)
+    }
+
+    /// Three own apps, all switched off.
+    fn three_apps() -> AppModel {
+        let (mut app, _) = AppModel::start(cosmic::Core::default(), None);
+        app.rows = (0..3)
+            .map(|i| Row {
+                app: crate::core::entry::AppEntry {
+                    id: format!("{i}"),
+                    name: format!("{i}"),
+                    comment: None,
+                    icon: None,
+                    format: crate::core::entry::Format::System,
+                    hidden: false,
+                    path: format!("/{i}").into(),
+                },
+                icon: String::new(),
+                handle: Default::default(),
+                own: true,
+                update: None,
+                problem: None,
+                menu: Some(Managed {
+                    path: format!("/h/{i}.desktop").into(),
+                    location: integration::Location::Menu,
+                    name: format!("{i}"),
+                    icon: None,
+                    source: None,
+                    appimage: false,
+                    exec_target: None,
+                }),
+                desktop: None,
+            })
+            .collect();
+        app.status = Some(DesktopStatus::Ready("/h/Desktop".into()));
+        app.busy = false;
+        app.refresh_list();
+        app
+    }
+
+    /// The other rows must not fade while one switch is being written.
+    #[test]
+    fn a_switch_in_flight_leaves_the_other_rows_as_they_are() {
+        let mut app = three_apps();
+        let mut cache = Cache::new();
+        let now = Instant::now();
+        let before = frame(&app, &mut cache, now);
+        // the returned task is never run: the change stays in flight
+        let _ = app.update(Message::Toggle("0".into(), true));
+        assert!(app.busy);
+        let during = frame(&app, &mut cache, now);
+        let changed: Vec<usize> = (0..400)
+            .filter(|y| before[y * 3600..(y + 1) * 3600] != during[y * 3600..(y + 1) * 3600])
+            .collect();
+        let (Some(first), Some(last)) = (changed.first(), changed.last()) else {
+            panic!("the switch itself has to change");
+        };
+        assert!(
+            last - first < 40,
+            "more than one row changed: {first} to {last}"
+        );
     }
 
     #[test]
