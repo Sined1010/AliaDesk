@@ -192,13 +192,16 @@ pub fn merge(rendered: &str, old: &str, moved: Option<(&Path, &Path)>) -> Result
 }
 
 /// Puts the path `to` in the place of `from` where it is a whole value or a whole word of an
-/// `Exec` line. An unquoted path stays if the new one would need quotes.
+/// `Exec` line. An unquoted path stays if the new one would need quotes, except in `TryExec`.
 fn follow(text: &str, from: &Path, to: &Path) -> String {
     let quoted = |p: &str| quote_arg(p).and_then(|q| escape_value(&q));
     let (Some(from), Some(to)) = (from.to_str(), to.to_str()) else {
         return text.to_owned();
     };
     let (Ok(quoted_from), Ok(quoted_to)) = (quoted(from), quoted(to)) else {
+        return text.to_owned();
+    };
+    let (Ok(value_from), Ok(value_to)) = (escape_value(from), escape_value(to)) else {
         return text.to_owned();
     };
     let bare = to
@@ -219,6 +222,10 @@ fn follow(text: &str, from: &Path, to: &Path) -> String {
                 c == ' ' && !in_quotes
             });
             format!("{key}={}", words.map(word).collect::<String>())
+        }
+        // a single path, no command: a space does not split it
+        Some((key, value)) if key.trim() == "TryExec" && value.trim() == value_from => {
+            format!("{key}={}", value.replacen(&value_from, &value_to, 1))
         }
         Some((key, value)) if key.trim() != "Exec" => format!("{key}={}", word(value)),
         _ => line.to_owned(),
@@ -443,9 +450,8 @@ mod tests {
         ] {
             assert!(out.contains(line), "{line}{out}");
         }
-        // unquoted, a space would split the path: that line stays as it is
         let out = to("/x/App neu");
-        assert!(out.contains("TryExec=/x/App\n"), "{out}");
+        assert!(out.contains("TryExec=/x/App neu\n"), "{out}");
         assert!(out.contains("Exec=\"/x/App neu\" -n\n"), "{out}");
     }
 
@@ -461,6 +467,21 @@ mod tests {
             ("/", "/x/Neu", "Keywords=TCP / IP;", None),
             ("/x/App", "/x/Neu", "#TryExec=/x/App", None),
             ("/x/App", "/x/Neu", "# Exec=\"/x/App\" -n", None),
+            // unquoted in a command, a space would split the path
+            ("/x/App", "/x/App (1)", "Exec=env A=1 /x/App -n", None),
+            ("/x/App", "/x/App (1)", "X-Start=/x/App", None),
+            (
+                "/x/App (1)",
+                "/x/App\\2 (2)",
+                "TryExec = /x/App (1)",
+                Some("TryExec = /x/App\\\\2 (2)"),
+            ),
+            (
+                "/x/App\\2 (2)",
+                "/x/App (3)",
+                "TryExec=/x/App\\\\2 (2)",
+                Some("TryExec=/x/App (3)"),
+            ),
             (
                 "/x/App",
                 "/x/App++",
