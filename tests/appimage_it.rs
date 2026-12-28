@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use aliadesk::core::appimage::*;
 use aliadesk::core::appimage_icon::preview;
-use aliadesk::core::entry::Kind;
+use aliadesk::core::entry::{Kind, NewEntry};
 use aliadesk::core::error::CoreError;
 use aliadesk::core::fsops::Overwrite;
 use aliadesk::core::integration::{Location, Managed, create, list_managed, load};
@@ -465,6 +465,123 @@ fn entry_failure_after_confirmed_replace_keeps_the_new_file() {
         assert_eq!(path, fs::canonicalize(&target).unwrap(), "{pl:?}");
         assert_eq!(fs::read(&target).unwrap(), fake(2), "{pl:?}");
     }
+}
+
+/// A launcher of the file from an earlier import, under its own name.
+fn older_launcher(f: &Fx, kind: Kind, desktop: bool) -> PathBuf {
+    let e = NewEntry {
+        kind,
+        name: "Older".into(),
+        comment: None,
+        icon: None,
+        categories: vec![],
+        terminal: false,
+        workdir: None,
+    };
+    create(&f.dirs(), &e, desktop, !desktop).unwrap().remove(0)
+}
+
+fn exec_target_of(f: &Fx, launcher: &Path) -> PathBuf {
+    let all = list_managed(&f.dirs());
+    let m = all.into_iter().find(|m| m.path == launcher).unwrap();
+    m.exec_target.unwrap()
+}
+
+#[test]
+fn import_move_takes_existing_launchers_along() {
+    for pl in [Placement::Move, Placement::Copy] {
+        let f = Fx::new();
+        let src = f.image("dl/App.AppImage");
+        let other = f.image("dl/Other.AppImage");
+        let app = older_launcher(&f, Kind::AppImage(src.clone()), true);
+        let open = older_launcher(&f, Kind::Open(src.clone()), false);
+        let foreign = older_launcher(&f, Kind::AppImage(other.clone()), false);
+        let own_line = format!("TryExec={}\n", src.display());
+        fs::write(&app, fs::read_to_string(&app).unwrap() + &own_line).unwrap();
+
+        let r = import(&f.dirs(), &f.ai_dir(), &src, &opts(pl)).unwrap();
+        // a copy leaves the file where it was, and so its launchers
+        let want = if pl == Placement::Move {
+            &r.appimage
+        } else {
+            &src
+        };
+        assert_eq!(&exec_target_of(&f, &app), want, "{pl:?}");
+        assert_eq!(&exec_target_of(&f, &open), want, "{pl:?}");
+        assert_eq!(exec_target_of(&f, &foreign), other, "{pl:?}");
+        let text = fs::read_to_string(&app).unwrap();
+        assert!(
+            text.contains(&format!("TryExec={}\n", want.display())),
+            "{text}"
+        );
+        assert!(fs::read_to_string(&open).unwrap().contains("xdg-open"));
+    }
+}
+
+/// A launcher that cannot be written anew stops the import while nothing has changed yet.
+#[test]
+fn import_checks_existing_launchers_before_moving_the_file() {
+    let f = Fx::new();
+    let src = f.image("dl/App.AppImage");
+    let old = older_launcher(&f, Kind::AppImage(src.clone()), true);
+    let text = fs::read_to_string(&old).unwrap() + "Categories=Unknown;\n";
+    fs::write(&old, text).unwrap();
+    let r = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move));
+    assert!(matches!(r, Err(CoreError::Invalid(_))), "{r:?}");
+    assert!(src.exists());
+    assert_eq!(list_managed(&f.dirs()).len(), 1);
+}
+
+/// No launcher may point to where the file is not, whether it went back or had to stay.
+#[test]
+fn launchers_match_the_file_after_a_failed_import() {
+    for replaced in [false, true] {
+        let f = Fx::new();
+        let src = f.image("dl/App.AppImage");
+        let old = older_launcher(&f, Kind::AppImage(src.clone()), true);
+        let mut o = opts(Placement::Move);
+        o.desktop = false;
+        if replaced {
+            f.image("home/Applications/App.AppImage");
+            o.overwrite_appimage = Overwrite::Confirmed;
+        }
+        fs::remove_dir_all(f.p("home/.local/share/applications")).unwrap();
+        fs::write(f.p("home/.local/share/applications"), "x").unwrap();
+        import(&f.dirs(), &f.ai_dir(), &src, &o).unwrap_err();
+        assert_eq!(src.exists(), !replaced);
+        let target = exec_target_of(&f, &old);
+        assert_eq!(target == src, !replaced);
+        assert!(target.exists(), "{}", target.display());
+    }
+}
+
+/// The new entries are written, one old launcher is not: the file stays with the new ones.
+#[test]
+fn import_says_where_the_file_is_if_a_launcher_cannot_follow() {
+    let f = Fx::new();
+    let src = f.image("dl/App.AppImage");
+    older_launcher(&f, Kind::AppImage(src.clone()), false);
+    let menu = f.p("home/.local/share/applications");
+    fs::set_permissions(&menu, fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores the read-only folder, so the failure cannot be provoked
+    let root = fs::write(menu.join("probe"), "x").is_ok();
+    let mut o = opts(Placement::Move);
+    o.menu = false;
+    let r = (!root).then(|| import(&f.dirs(), &f.ai_dir(), &src, &o));
+    fs::set_permissions(&menu, fs::Permissions::from_mode(0o755)).unwrap();
+    let Some(r) = r else {
+        eprintln!("skipped: running as root");
+        return;
+    };
+    let Err(CoreError::Kept { path, .. }) = r else {
+        panic!("{r:?}");
+    };
+    assert_eq!(fs::read(&path).unwrap(), fake(2));
+    assert!(
+        list_managed(&f.dirs())
+            .iter()
+            .any(|m| m.name == "My App" && m.exec_target.as_deref() == Some(path.as_path()))
+    );
 }
 
 /// "Integrieren" + Move/Copy + "Überschreiben": the file is its own target and must survive.

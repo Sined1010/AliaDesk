@@ -104,6 +104,16 @@ pub fn import(
         Some(n) => folder_target(dirs, appimage_dir, &n, o.overwrite_appimage)?,
     };
     let mut entry = entry(&target);
+    // read and rendered before the file is touched, as in `replace`
+    let followers = match o.placement {
+        Placement::Move => launchers_to(dirs, &target, &[src], &[])?,
+        Placement::InPlace | Placement::Copy => Vec::new(),
+    };
+    // tries every launcher, reports the first failure
+    let follow = || {
+        let results = followers.iter().map(|(m, e)| integration::update(m, e));
+        results.fold(Ok(()), Result::and)
+    };
     // older launchers may point at a file a confirmed import replaces
     let replaced = o.placement != Placement::InPlace && fs::symlink_metadata(&target).is_ok();
     match o.placement {
@@ -124,10 +134,17 @@ pub fn import(
         integration::create(dirs, &entry, o.desktop, o.menu)
     })();
     match created {
-        Ok(entries) => Ok(Imported {
-            appimage: target,
-            entries,
-        }),
+        Ok(entries) => match follow() {
+            Ok(()) => Ok(Imported {
+                appimage: target,
+                entries,
+            }),
+            // the new entries already use the file: it stays
+            Err(e) => Err(CoreError::Kept {
+                path: target,
+                reason: Box::new(e),
+            }),
+        },
         Err(e) => {
             // a replaced file is gone already: undoing would also take the new one away
             if !replaced {
@@ -135,6 +152,7 @@ pub fn import(
             }
             if o.placement != Placement::InPlace && fs::symlink_metadata(&target).is_ok() {
                 // replaced, or could not move it back: say where the AppImage is
+                let _ = follow(); // the first error is what the caller sees
                 return Err(CoreError::Kept {
                     path: target,
                     reason: Box::new(e),
@@ -151,6 +169,39 @@ fn import_name(src: &Path) -> Result<String> {
         .and_then(|n| n.to_str())
         .ok_or_else(|| CoreError::Invalid("file name".into()))?;
     appimage_file_name(name)
+}
+
+/// The entry, started with `target` instead; an error if it cannot be written that way.
+fn retarget(mut e: NewEntry, target: &Path) -> Result<NewEntry> {
+    let target = target.to_path_buf();
+    e.kind = match e.kind {
+        Kind::Executable(_) => Kind::Executable(target),
+        Kind::Open(_) => Kind::Open(target),
+        Kind::AppImage(_) | Kind::Url(_) => Kind::AppImage(target),
+    };
+    generator::render(&e).map(|_| e)
+}
+
+/// Our launchers of the `files`, `skip` aside, with their entries for `target`. Copies of
+/// installed apps (`source`) stay as they are: `update` would drop the note about their source.
+fn launchers_to(
+    dirs: &XdgDirs,
+    target: &Path,
+    files: &[&Path],
+    skip: &[Managed],
+) -> Result<Vec<(Managed, NewEntry)>> {
+    let starts = |m: &Managed| {
+        let t = m.exec_target.as_deref();
+        t.is_some_and(|t| files.iter().any(|f| same_path(t, f)))
+    };
+    integration::list_managed(dirs)
+        .into_iter()
+        .filter(|m| m.source.is_none() && starts(m) && !skip.iter().any(|s| s.path == m.path))
+        .map(|m| {
+            let e = retarget(integration::load(&m)?, target)?;
+            Ok((m, e))
+        })
+        .collect()
 }
 
 /// Creates the AppImage folder if needed; a taken name gives `Exists` unless confirmed.
@@ -356,30 +407,16 @@ pub fn replace(
         _ => folder_target(dirs, appimage_dir, &import_name(new)?, o.overwrite_appimage)?,
     };
 
-    // Everything is read and rendered before a file is touched. Copies of installed apps
-    // (`source`) stay as they are: `update` would drop the note about their source.
-    let retarget = |mut e: NewEntry| {
-        e.kind = match e.kind {
-            Kind::Executable(_) => Kind::Executable(target.clone()),
-            Kind::Open(_) => Kind::Open(target.clone()),
-            Kind::AppImage(_) | Kind::Url(_) => Kind::AppImage(target.clone()),
-        };
-        generator::render(&e).map(|_| e)
+    // Everything is read and rendered before a file is touched.
+    let files = match o.placement {
+        Placement::Move => vec![old, new],
+        Placement::InPlace | Placement::Copy => vec![old],
     };
-    let mut todo = Vec::new();
-    for m in integration::list_managed(dirs) {
-        let affected = m.exec_target.as_deref().is_some_and(|t| {
-            same_path(t, old) || (o.placement == Placement::Move && same_path(t, new))
-        });
-        if affected && m.source.is_none() && !row.iter().any(|r| r.path == m.path) {
-            let e = retarget(integration::load(&m)?)?;
-            todo.push((m, e));
-        }
-    }
+    let mut todo = launchers_to(dirs, &target, &files, row)?;
     // the edited row last: until it is switched, the form can repeat the whole step
     for m in row {
         integration::load(m)?; // still there and ours
-        todo.push((m.clone(), retarget(entry.clone())?));
+        todo.push((m.clone(), retarget(entry.clone(), &target)?));
     }
 
     match o.placement {
