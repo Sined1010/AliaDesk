@@ -185,7 +185,7 @@ pub fn still_names(launcher: &Path, old: &Path, new: &Path) -> bool {
             && line.match_indices(&needle).any(|(i, _)| {
                 let (before, end) = (&line[..i], i + needle.len());
                 let begins = match by_name {
-                    Some(_) => before.ends_with('/') || program && before.ends_with(['=', ' ']),
+                    Some(_) => before.ends_with('/') || program && !before.ends_with(part_of_name),
                     None => !before.ends_with(part_of_name),
                 };
                 let ends = !line[end..].starts_with(|c| c == '/' || part_of_name(c));

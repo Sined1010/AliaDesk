@@ -551,6 +551,11 @@ fn still_names_sees_every_spelling_of_a_path() {
         "/x/App-1.AppImage",
         "/x/N"
     ));
+    for word in ["a;App-1", "'App-1' -n", "(App-1)"] {
+        let line = format!("Exec=sh -c \"{word}\"");
+        assert!(hit(&line, "/x/App-1", "/x/N"), "{line}");
+    }
+    assert!(!hit("Exec=LM-App", "/x/App", "/x/N"));
     assert!(!hit("Name=App", "/x/App", "/x/N"));
     // the old name inside the new path is not the old file
     assert!(!hit("Exec=\"/x/App 1.8\"", "/x/App", "/x/App 1.8"));
