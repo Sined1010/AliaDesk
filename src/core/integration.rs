@@ -6,7 +6,7 @@ use super::{
     error::{CoreError, Result},
     escape::split_exec_unescaped,
     fsops::{Overwrite, is_managed, reject_symlink, remove_managed, write_atomic},
-    generator::{TERMINAL_WRAP, render, render_copy},
+    generator::{TERMINAL_WRAP, merge, render, render_copy},
     icons::FALLBACK_ICON,
     paths::XdgDirs,
     sanitize::{sanitize_file_name, slug, validate_url},
@@ -160,13 +160,63 @@ pub fn target_missing(m: &Managed) -> bool {
         })
 }
 
+/// A path or name without the characters a launcher quotes or doubles.
+fn bare(s: &str) -> String {
+    s.replace(['\\', '"', '%'], "")
+}
+
+/// Launcher text without its quoting and escapes, for comparing it with a `bare` path.
+fn plain(s: &str) -> String {
+    let spaces = |part: &str| {
+        let escapes = ["\\s", "\\t", "\\n", "\\r"];
+        escapes
+            .iter()
+            .fold(part.to_owned(), |p, e| p.replace(e, " "))
+    };
+    // an escaped backslash first: the letter after it is no escape
+    bare(&s.split("\\\\").map(spaces).collect::<String>())
+}
+
+fn part_of_name(c: char) -> bool {
+    c.is_alphanumeric() || "-_.".contains(c)
+}
+
+/// A launcher that now starts `new` still names `old` outside of comments. The file name is
+/// enough, since a folder can be spelled in many ways; if both files have the same name, the
+/// full path counts. Unreadable counts as yes: the answer decides about deleting `old`.
+pub fn still_names(launcher: &Path, old: &Path, new: &Path) -> bool {
+    let by_name = old.file_name().filter(|n| Some(*n) != new.file_name());
+    let needle = bare(&by_name.unwrap_or(old.as_os_str()).to_string_lossy());
+    let new = bare(&new.to_string_lossy());
+    let names = |line: &str| {
+        let line = plain(line);
+        let key = line.split('=').next().unwrap_or_default().trim();
+        // a program can be named without its folder
+        let program = key == "Exec" || key == "TryExec";
+        !key.starts_with('#')
+            && line.match_indices(&needle).any(|(i, _)| {
+                let (before, end) = (&line[..i], i + needle.len());
+                let begins = match by_name {
+                    Some(_) => before.ends_with('/') || program && !before.ends_with(part_of_name),
+                    None => !before.ends_with(part_of_name),
+                };
+                let ends = !line[end..].starts_with(|c| c == '/' || part_of_name(c));
+                // the old name can be a part of the new path
+                let in_new = || {
+                    line.match_indices(&new)
+                        .any(|(n, _)| n <= i && end <= n + new.len())
+                };
+                begins && ends && !in_new()
+            })
+    };
+    fs::read(launcher).map_or(true, |b| String::from_utf8_lossy(&b).lines().any(names))
+}
+
 /// The first launcher (app folders, autostart and desktop, foreign ones included) that names
 /// this file, `skip` aside. Compares the raw text without quoting, so one hit too many is
 /// possible, but `LM-App` is not `App`.
 pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
-    let plain = |s: &str| s.replace("\\s", " ").replace(['\\', '"', '%'], "");
-    let name = plain(file_name);
-    let part_of_name = |c: char| c.is_alphanumeric() || "-_.".contains(c);
+    let name = bare(file_name);
     let names = |text: &str| {
         text.match_indices(&name)
             .any(|(i, _)| !text[..i].ends_with(part_of_name))
@@ -313,7 +363,11 @@ pub fn copy_to_desktop(dirs: &XdgDirs, menu: &Managed) -> Result<PathBuf> {
         .file_name()
         .ok_or_else(|| CoreError::Invalid("file name".into()))?;
     let target = d.join(name);
-    let text = render(&load(menu)?)?;
+    let text = merge(
+        &render(&load(menu)?)?,
+        &fs::read_to_string(&menu.path)?,
+        None,
+    )?;
     write_atomic(
         &target,
         text.as_bytes(),
@@ -323,16 +377,31 @@ pub fn copy_to_desktop(dirs: &XdgDirs, menu: &Managed) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// Saves the fields of the form. Lines added by hand stay, and those that name the started
+/// file follow it.
 pub fn update(m: &Managed, e: &NewEntry) -> Result<()> {
-    overwrite(m, &render(e)?)
+    let text = render(e)?;
+    check_ours(m)?;
+    let to = match &e.kind {
+        Kind::AppImage(p) | Kind::Executable(p) | Kind::Open(p) => Some(p.as_path()),
+        Kind::Url(_) => None,
+    };
+    let from = m.exec_target.as_deref().filter(|p| p.is_absolute());
+    let moved = from.zip(to).filter(|(from, to)| from != to);
+    overwrite(m, &merge(&text, &fs::read_to_string(&m.path)?, moved)?)
 }
 
-/// Only a file that is still ours is replaced.
-fn overwrite(m: &Managed, text: &str) -> Result<()> {
+fn check_ours(m: &Managed) -> Result<()> {
     reject_symlink(&m.path)?;
     if !is_managed(&m.path) {
         return Err(CoreError::NotManaged(m.path.clone()));
     }
+    Ok(())
+}
+
+/// Only a file that is still ours is replaced.
+fn overwrite(m: &Managed, text: &str) -> Result<()> {
+    check_ours(m)?;
     write_atomic(
         &m.path,
         text.as_bytes(),

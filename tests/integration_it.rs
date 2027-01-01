@@ -317,8 +317,11 @@ fn desktop_copy_keeps_the_menu_file_name() {
         .into_iter()
         .find(|m| m.path == second)
         .unwrap();
+    append(&second, "StartupWMClass=menu\n");
     let copy = copy_to_desktop(&fx.dirs(), &menu).unwrap();
     assert_eq!(copy, fx.p("home/Desktop/aliadesk-x-2.desktop"));
+    let text = fs::read_to_string(&copy).unwrap();
+    assert!(text.contains("StartupWMClass=menu\n"), "{text}");
     assert_eq!(mode(&copy), 0o755);
     let listed = list_managed(&fx.dirs());
     assert_eq!(
@@ -470,4 +473,106 @@ fn unreadable_folder_is_not_missing() {
     let missing = target_missing(&m);
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(root || !missing);
+}
+
+fn append(p: &Path, extra: &str) {
+    fs::write(p, fs::read_to_string(p).unwrap() + extra).unwrap();
+}
+
+#[test]
+fn own_lines_survive_an_edit_in_each_file() {
+    let fx = Fx::new();
+    let v = create(
+        &fx.dirs(),
+        &entry(Kind::Executable("/bin/x".into())),
+        true,
+        true,
+    )
+    .unwrap();
+    append(
+        &v[0],
+        "StartupWMClass=desk\n[Desktop Action n]\nName=N\nExec=/bin/x -n\n",
+    );
+    append(&v[1], "Name[de]=Iks\nStartupWMClass=menu\nTryExec=/bin/x\n");
+    let save = || {
+        for m in list_managed(&fx.dirs()) {
+            let mut e = load(&m).unwrap();
+            e.kind = Kind::Executable("/bin/y".into());
+            update(&m, &e).unwrap();
+        }
+        [0, 1].map(|i| fs::read_to_string(&v[i]).unwrap())
+    };
+    let [desk, menu] = save();
+    assert!(
+        desk.contains("StartupWMClass=desk\n") && desk.contains("Exec=/bin/y -n\n"),
+        "{desk}"
+    );
+    assert!(
+        menu.contains("StartupWMClass=menu\n") && menu.contains("TryExec=/bin/y\n"),
+        "{menu}"
+    );
+    assert!(menu.contains("Name[de]=Iks\n") && !desk.contains("Iks"));
+    assert_eq!(save(), [desk, menu]);
+    assert_eq!(list_managed(&fx.dirs()).len(), 2);
+    assert_eq!((mode(&v[0]), mode(&v[1])), (0o755, 0o644));
+}
+
+#[test]
+fn a_web_address_is_no_moved_file() {
+    let fx = Fx::new();
+    let url = "https://example.org/a";
+    let v = create(&fx.dirs(), &entry(Kind::Url(url.into())), true, false).unwrap();
+    append(&v[0], &format!("X-Home={url}\n"));
+    let m = list_managed(&fx.dirs()).remove(0);
+    update(&m, &entry(Kind::Executable("/bin/y".into()))).unwrap();
+    assert!(
+        fs::read_to_string(&v[0])
+            .unwrap()
+            .contains(&format!("X-Home={url}\n"))
+    );
+}
+
+#[test]
+fn still_names_sees_every_spelling_of_a_path() {
+    let fx = Fx::new();
+    let f = fx.p("a.desktop");
+    let hit = |line: &str, old: &str, new: &str| {
+        fs::write(&f, format!("[Desktop Entry]\n{line}\n")).unwrap();
+        still_names(&f, Path::new(old), Path::new(new))
+    };
+    assert!(hit("TryExec=/x/Meine\\sApp", "/x/Meine App", "/x/Neu"));
+    assert!(hit("Exec=\"/x/App\" -n", "/x/App", "/x/Neu"));
+    assert!(hit("Exec=a --file=/x//App", "/x/App", "/x/Neu"));
+    assert!(!hit("Exec=\"/x/App-1.3\"", "/x/App", "/x/App-1.3"));
+    // a bare name is found through PATH, but a title is no file
+    assert!(hit("TryExec=App-1.AppImage", "/x/App-1.AppImage", "/x/N"));
+    assert!(hit(
+        "Exec=\"App-1.AppImage\" -n",
+        "/x/App-1.AppImage",
+        "/x/N"
+    ));
+    for word in [
+        "a;App-1",
+        "'App-1' -n",
+        "(App-1)",
+        r"a;\tApp-1",
+        r"a\nApp-1\nb",
+        r"/x/App-1\rb",
+    ] {
+        let line = format!("Exec=sh -c \"{word}\"");
+        assert!(hit(&line, "/x/App-1", "/x/N"), "{line}");
+    }
+    // an escaped backslash before a letter is no tab, in the line or in the name
+    assert!(hit(r#"Exec=sh -c "\\tool""#, "/x/tool", "/x/N"));
+    assert!(hit(r#"Exec="/x/a\\\\tb""#, r"/x/a\tb", "/x/N"));
+    assert!(!hit("Exec=LM-App", "/x/App", "/x/N"));
+    assert!(!hit("Name=App", "/x/App", "/x/N"));
+    // the old name inside the new path is not the old file
+    assert!(!hit("Exec=\"/x/App 1.8\"", "/x/App", "/x/App 1.8"));
+    assert!(!hit("Exec=\"/x/App/App-1.8\"", "/x/App", "/x/App/App-1.8"));
+    assert!(hit("TryExec=/x/App", "/x/App", "/x/App 1.8"));
+    assert!(hit("TryExec=/x/App 1.8", "/x/App 1.8", "/x/App"));
+    // same file name in another folder: only the full path tells them apart
+    assert!(hit("TryExec=/x/App", "/x/App", "/y/x/App"));
+    assert!(!hit("Exec=\"/y/x/App\"", "/x/App", "/y/x/App"));
 }

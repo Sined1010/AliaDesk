@@ -619,9 +619,8 @@ pub fn view<'a>(
                 Message::Form(Field::Category(i))
             }));
     }
-    col = col.push_maybe(d.error.clone().map(warning));
     let save = d.plan().is_some() && !busy;
-    widget::dialog()
+    let dialog = widget::dialog()
         .title(if new {
             fl!("new-title")
         } else {
@@ -635,16 +634,21 @@ pub fn view<'a>(
                 ..Padding::ZERO
             }))
             .height(Length::Fill),
-        )
-        .max_height(720.0)
-        .primary_action(
-            widget::button::suggested(fl!("save")).on_press_maybe(save.then_some(Message::Submit)),
-        )
-        .secondary_action(
-            widget::button::standard(fl!("cancel"))
-                .on_press_maybe((!d.is_replacing()).then_some(Message::CloseDialog)),
-        )
-        .into()
+        );
+    // below the scroll area: it would be out of sight at the end of a long form
+    match d.error.clone() {
+        Some(e) => dialog.control(warning(e)),
+        None => dialog,
+    }
+    .max_height(720.0)
+    .primary_action(
+        widget::button::suggested(fl!("save")).on_press_maybe(save.then_some(Message::Submit)),
+    )
+    .secondary_action(
+        widget::button::standard(fl!("cancel"))
+            .on_press_maybe((!d.is_replacing()).then_some(Message::CloseDialog)),
+    )
+    .into()
 }
 
 #[cfg(test)]

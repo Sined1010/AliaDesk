@@ -1407,6 +1407,11 @@ fn error_text(e: &CoreError) -> String {
             path = path.display().to_string(),
             reason = error_text(reason)
         ),
+        CoreError::Launcher { path, reason } => fl!(
+            "error-launcher",
+            path = path.display().to_string(),
+            reason = error_text(reason)
+        ),
         CoreError::DesktopUnavailable => fl!("error-desktop-unavailable"),
         CoreError::Io(e) => fl!("error-io", reason = e.to_string()),
     }
@@ -1669,6 +1674,34 @@ mod tests {
         assert_eq!(place(&app, None), 900., "both at once");
     }
 
+    /// The form scrolls, its error must not: below the last field nobody would see it.
+    #[test]
+    fn a_failed_save_shows_its_error_without_scrolling() {
+        use cosmic::iced::Rectangle;
+        use cosmic::iced::advanced::widget::{Id, Operation};
+        struct Bottom(Option<f32>);
+        impl Operation for Bottom {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
+                if text == "it failed" {
+                    self.0 = Some(bounds.y + bounds.height);
+                }
+            }
+        }
+        let mut d = Draft::new(Type::AppImage);
+        d.error = Some("it failed".into());
+        let app = idle_app(d);
+        let mut renderer = list::tests::renderer();
+        let size = Size::new(900., 500.);
+        let view = app.dialog().unwrap();
+        let mut ui = UserInterface::build(view, size, Cache::new(), &mut renderer);
+        let mut op = Bottom(None);
+        ui.operate(&renderer, &mut op);
+        assert!(op.0.is_some_and(|y| y < size.height), "{:?}", op.0);
+    }
+
     /// One frame of the window, built anew like after every message.
     fn frame(app: &AppModel, cache: &mut Cache, now: Instant) -> Vec<u8> {
         let mut renderer = list::tests::renderer();
@@ -1880,6 +1913,12 @@ mod tests {
             reason: Box::new(CoreError::DesktopUnavailable),
         });
         assert!(t.contains("/apps/A.AppImage"), "{t}");
+        assert!(t.contains(&fl!("error-desktop-unavailable")), "{t}");
+        let t = error_text(&CoreError::Launcher {
+            path: "/menu/a.desktop".into(),
+            reason: Box::new(CoreError::DesktopUnavailable),
+        });
+        assert!(t.contains("/menu/a.desktop"), "{t}");
         assert!(t.contains(&fl!("error-desktop-unavailable")), "{t}");
         let t = error_text(&CoreError::Invalid("no entry requested".into()));
         assert!(t.contains("no entry requested"), "{t}");

@@ -32,6 +32,8 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 
     Beide Einträge zeigen auf dieselbe Datei. Entfernen wirkt pro Datei, trifft also beide.
 11. **Verschieben:** `~/Downloads/Bar.AppImage` mit **„In den AppImage-Ordner verschieben“** importieren. Danach liegt die Datei in `~/Applications` und nicht mehr in Downloads. Anschließend mit (b) entfernen.
+    - **Vorhandene Verknüpfung:** Eine AppImage in `~/Downloads` zuerst mit „Am Ort lassen“ importieren, dann dieselbe Datei unter einem anderen Namen mit „In den AppImage-Ordner verschieben“. Beide Einträge zeigen danach auf die Datei in `~/Applications`, und es erscheint kein Hinweis auf eine defekte Verknüpfung.
+    - **Geänderte Startzeile:** Wie eben, aber vor dem Verschieben in der ersten `.desktop`-Datei hinter den Pfad in `Exec=` ` --no-sandbox` schreiben. Der Import bricht ab, die Meldung nennt diese Verknüpfung, und die Datei liegt noch in `~/Downloads`.
     - Optional: Dieselbe Datei von einem schreibgeschützten USB-Stick (oder aus einem Ordner in `/dev/shm` mit `chmod 555`) verschieben und „Überschreiben“ bestätigen. Es kommt eine Fehlermeldung, und die alte Datei in `~/Applications` bleibt unverändert.
 12. **Kategorie ändern:** Eine AppImage mit Menü importieren (Kategorie Entwicklung), dann auf den Stift klicken und **Grafik** wählen. Speichern. In der `.desktop`-Datei steht jetzt `Categories=Graphics;`, und im Menü wandert die App zu Grafik. Danach mit (b) entfernen.
 
@@ -48,6 +50,7 @@ Bei einer Typ-2-AppImage mit eingebettetem PNG nach dem Import das Symbol in Ali
 19. **Bearbeiten:**
     - Stift beim Skript klicken. Das Formular ist ausgefüllt. Namen ändern, ein `.png`-Symbol wählen und speichern. Liste und Desktop zeigen beides neu an.
     - Dann die `.png` umbenennen und erneut auf den Stift klicken. Die Warnung „Dieses Symbol kann nicht angezeigt werden …“ erscheint.
+    - In der `.desktop`-Datei des Skripts im Texteditor `StartupWMClass=probe` und `Name[de]=Probe` anfügen, dann über den Stift nur das Symbol ändern und speichern. Beide Zeilen sind noch da. Danach den Namen ändern: `Name[de]` ist weg, `StartupWMClass` bleibt, und der Desktop zeigt den neuen Namen.
 20. **Entfernen ohne AppImage:** Mülleimer beim Web-Link klicken. Die Rückfrage sagt, dass das Ziel unverändert bleibt. Nach „Entfernen“ ist das Desktop-Symbol weg.
 
 ## Installierte Apps und Einstellungen
