@@ -37,6 +37,7 @@ error-invalid-detail = Der Eintrag ist ungültig: { $detail }
 error-same-file = Das ist dieselbe Datei.
 error-unfinished = Nicht alle Verknüpfungen wurden umgestellt. Die neue Version liegt unter { $path }. Bitte noch einmal speichern. Grund: { $reason }
 error-kept = Das hat nicht geklappt. Deine Datei liegt jetzt unter { $path }. Grund: { $reason }
+error-launcher = Diese Verknüpfung lässt sich nicht auf den neuen Ort umstellen: { $path }. Es wurde nichts verschoben. Bitte diese Datei prüfen. Grund: { $reason }
 error-desktop-unavailable = Der Desktop-Ordner ist nicht verfügbar.
 error-io = Datei konnte nicht gelesen oder geschrieben werden: { $reason }
 new-button = + Neu / AppImage

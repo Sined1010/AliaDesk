@@ -37,6 +37,7 @@ error-invalid-detail = The entry is invalid: { $detail }
 error-same-file = This is the same file.
 error-unfinished = Not all shortcuts were switched. The new version is at { $path }. Please save again. Reason: { $reason }
 error-kept = That did not work. Your file is now at { $path }. Reason: { $reason }
+error-launcher = This shortcut cannot be switched to the new location: { $path }. Nothing was moved. Please check this file. Reason: { $reason }
 error-desktop-unavailable = The desktop folder is not available.
 error-io = The file could not be read or written: { $reason }
 new-button = + New / AppImage

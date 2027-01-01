@@ -28,6 +28,12 @@ pub enum CoreError {
         path: PathBuf,
         reason: Box<CoreError>,
     },
+    /// This launcher cannot be switched to the new place of its file; nothing was moved.
+    #[error("{reason}; the launcher is {}", path.display())]
+    Launcher {
+        path: PathBuf,
+        reason: Box<CoreError>,
+    },
     #[error("desktop folder unavailable")]
     DesktopUnavailable,
     #[error(transparent)]

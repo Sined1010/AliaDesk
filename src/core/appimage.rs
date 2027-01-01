@@ -106,7 +106,7 @@ pub fn import(
     let mut entry = entry(&target);
     // read and rendered before the file is touched, as in `replace`
     let followers = match o.placement {
-        Placement::Move => launchers_to(dirs, &target, &[src], &[])?,
+        Placement::Move => launchers_to(dirs, &target, None, Some(src), &[])?,
         Placement::InPlace | Placement::Copy => Vec::new(),
     };
     // tries every launcher, reports the first failure
@@ -182,26 +182,47 @@ fn retarget(mut e: NewEntry, target: &Path) -> Result<NewEntry> {
     generator::render(&e).map(|_| e)
 }
 
-/// Our launchers of the `files`, `skip` aside, with their entries for `target`. Copies of
-/// installed apps (`source`) stay as they are: `update` would drop the note about their source.
+/// Our launchers of the `old` and the `moved` file, `skip` aside, with their entries for
+/// `target`. Copies of installed apps (`source`) stay as they are: `update` would drop the
+/// note about their source.
+///
+/// A start line changed by hand cannot be written anew. If it names the `moved` file, that is
+/// an error: the launcher would be left without its file. The `old` file stays in that case.
 fn launchers_to(
     dirs: &XdgDirs,
     target: &Path,
-    files: &[&Path],
+    old: Option<&Path>,
+    moved: Option<&Path>,
     skip: &[Managed],
 ) -> Result<Vec<(Managed, NewEntry)>> {
     let starts = |m: &Managed| {
         let t = m.exec_target.as_deref();
-        t.is_some_and(|t| files.iter().any(|f| same_path(t, f)))
+        t.is_some_and(|t| old.iter().chain(&moved).any(|f| same_path(t, f)))
+    };
+    // the folder can be linked, and the launcher can name either path
+    let real = moved.and_then(|f| fs::canonicalize(f).ok());
+    let left_behind = |m: &Managed| {
+        let names = |f: &Path| integration::still_names(&m.path, f, target);
+        m.exec_target.is_none()
+            && integration::load(m).is_err()
+            && moved.into_iter().chain(real.as_deref()).any(names)
     };
     integration::list_managed(dirs)
         .into_iter()
-        .filter(|m| m.source.is_none() && starts(m) && !skip.iter().any(|s| s.path == m.path))
+        .filter(|m| m.source.is_none() && !skip.iter().any(|s| s.path == m.path))
+        .filter(|m| starts(m) || left_behind(m))
         .map(|m| {
-            let e = retarget(integration::load(&m)?, target)?;
-            Ok((m, e))
+            let e = integration::load(&m).and_then(|e| retarget(e, target));
+            Ok((m.clone(), e.map_err(|e| blocked_by(&m, e))?))
         })
         .collect()
+}
+
+fn blocked_by(m: &Managed, reason: CoreError) -> CoreError {
+    CoreError::Launcher {
+        path: m.path.clone(),
+        reason: Box::new(reason),
+    }
 }
 
 /// Creates the AppImage folder if needed; a taken name gives `Exists` unless confirmed.
@@ -408,14 +429,11 @@ pub fn replace(
     };
 
     // Everything is read and rendered before a file is touched.
-    let files = match o.placement {
-        Placement::Move => vec![old, new],
-        Placement::InPlace | Placement::Copy => vec![old],
-    };
-    let mut todo = launchers_to(dirs, &target, &files, row)?;
+    let moved = (o.placement == Placement::Move).then_some(new);
+    let mut todo = launchers_to(dirs, &target, Some(old), moved, row)?;
     // the edited row last: until it is switched, the form can repeat the whole step
     for m in row {
-        integration::load(m)?; // still there and ours
+        integration::load(m).map_err(|e| blocked_by(m, e))?; // still there and ours
         todo.push((m.clone(), retarget(entry.clone(), &target)?));
     }
 

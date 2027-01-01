@@ -1407,6 +1407,11 @@ fn error_text(e: &CoreError) -> String {
             path = path.display().to_string(),
             reason = error_text(reason)
         ),
+        CoreError::Launcher { path, reason } => fl!(
+            "error-launcher",
+            path = path.display().to_string(),
+            reason = error_text(reason)
+        ),
         CoreError::DesktopUnavailable => fl!("error-desktop-unavailable"),
         CoreError::Io(e) => fl!("error-io", reason = e.to_string()),
     }
@@ -1880,6 +1885,12 @@ mod tests {
             reason: Box::new(CoreError::DesktopUnavailable),
         });
         assert!(t.contains("/apps/A.AppImage"), "{t}");
+        assert!(t.contains(&fl!("error-desktop-unavailable")), "{t}");
+        let t = error_text(&CoreError::Launcher {
+            path: "/menu/a.desktop".into(),
+            reason: Box::new(CoreError::DesktopUnavailable),
+        });
+        assert!(t.contains("/menu/a.desktop"), "{t}");
         assert!(t.contains(&fl!("error-desktop-unavailable")), "{t}");
         let t = error_text(&CoreError::Invalid("no entry requested".into()));
         assert!(t.contains("no entry requested"), "{t}");

@@ -527,9 +527,54 @@ fn import_checks_existing_launchers_before_moving_the_file() {
     let text = fs::read_to_string(&old).unwrap() + "Categories=Unknown;\n";
     fs::write(&old, text).unwrap();
     let r = import(&f.dirs(), &f.ai_dir(), &src, &opts(Placement::Move));
-    assert!(matches!(r, Err(CoreError::Invalid(_))), "{r:?}");
+    assert!(
+        matches!(&r, Err(CoreError::Launcher { path, .. }) if *path == old),
+        "{r:?}"
+    );
     assert!(src.exists());
     assert_eq!(list_managed(&f.dirs()).len(), 1);
+}
+
+/// A start line changed by hand cannot follow, so the file must not move away from it.
+#[test]
+fn a_file_stays_while_a_changed_start_line_names_it() {
+    // in the last case the file is chosen through a linked folder
+    for (line, folder) in [
+        ("\"{}\" --no-sandbox", "dl"),
+        ("\"{}\" %U", "dl"),
+        ("env A=1 {}", "dl"),
+        ("\"{}\" -n", "linked"),
+    ] {
+        let f = Fx::new();
+        let src = f.image("dl/My App.AppImage");
+        symlink(f.p("dl"), f.p("linked")).unwrap();
+        let old = older_launcher(&f, Kind::AppImage(src.clone()), true);
+        let line = line.replace("{}", src.to_str().unwrap());
+        let chosen = f.p(folder).join("My App.AppImage");
+        let set = |line: &str| {
+            let text = fs::read_to_string(&old).unwrap();
+            let text = text.lines().map(|l| match l.starts_with("Exec=") {
+                true => format!("Exec={line}\n"),
+                false => format!("{l}\n"),
+            });
+            fs::write(&old, text.collect::<String>()).unwrap();
+        };
+        set(&line);
+        let r = import(&f.dirs(), &f.ai_dir(), &chosen, &opts(Placement::Move));
+        assert!(
+            matches!(&r, Err(CoreError::Launcher { path, .. }) if *path == old),
+            "{line}: {r:?}"
+        );
+        assert!(src.exists(), "{line}");
+        assert_eq!(list_managed(&f.dirs()).len(), 1, "{line}");
+
+        // nothing is left behind by a copy, and another file is no reason to stop
+        import(&f.dirs(), &f.ai_dir(), &chosen, &opts(Placement::Copy)).unwrap();
+        fs::remove_file(f.ai_dir().join("My App.AppImage")).unwrap();
+        set("\"/opt/Other.AppImage\" -n");
+        import(&f.dirs(), &f.ai_dir(), &chosen, &opts(Placement::Move)).unwrap();
+        assert!(!src.exists(), "{line}");
+    }
 }
 
 /// No launcher may point to where the file is not, whether it went back or had to stay.
@@ -561,6 +606,7 @@ fn import_says_where_the_file_is_if_a_launcher_cannot_follow() {
     let f = Fx::new();
     let src = f.image("dl/App.AppImage");
     older_launcher(&f, Kind::AppImage(src.clone()), false);
+    let writable = older_launcher(&f, Kind::AppImage(src.clone()), true);
     let menu = f.p("home/.local/share/applications");
     fs::set_permissions(&menu, fs::Permissions::from_mode(0o555)).unwrap();
     // root ignores the read-only folder, so the failure cannot be provoked
@@ -582,6 +628,8 @@ fn import_says_where_the_file_is_if_a_launcher_cannot_follow() {
             .iter()
             .any(|m| m.name == "My App" && m.exec_target.as_deref() == Some(path.as_path()))
     );
+    // its turn comes after the one that failed
+    assert_eq!(exec_target_of(&f, &writable), path);
 }
 
 /// "Integrieren" + Move/Copy + "Überschreiben": the file is its own target and must survive.
@@ -1167,6 +1215,20 @@ fn replace_keeps_old_file_for_autostart_links_and_escaped_names() {
     }
 }
 
+/// The old file stays in its place, so a changed start line that names it stops nothing.
+#[test]
+fn replace_goes_on_if_a_changed_start_line_names_the_old_file() {
+    let u = Upd::new();
+    let mut e = load(&u.row()[0]).unwrap();
+    e.name = "Second".into();
+    let p = create(&u.f.dirs(), &e, true, false).unwrap().remove(0);
+    let text = fs::read_to_string(&p).unwrap();
+    fs::write(&p, text.replace("AppImage\"\n", "AppImage\" -n\n")).unwrap();
+    let r = u.run(&u.new, Placement::Move, OldFile::Delete).unwrap();
+    assert_eq!((r.deleted_file, r.kept), (None, Some(Kept::UsedBy(p))));
+    assert!(u.old.exists() && r.appimage.exists());
+}
+
 /// Everything is switched by then, so a file that cannot be deleted is no failure.
 #[test]
 fn replace_reports_an_undeletable_old_file_as_kept() {
@@ -1185,13 +1247,30 @@ fn replace_reports_an_undeletable_old_file_as_kept() {
 
 #[test]
 fn replace_checks_every_launcher_before_moving_the_file() {
-    // the edited launcher is gone, or another one cannot be rendered
-    for gone in [true, false] {
+    for case in [
+        "edited one is gone",
+        "another is invalid",
+        "new file is named",
+        "edited one was changed",
+    ] {
         let u = Upd::new();
         let row = u.row();
         let entry = load(&row[0]).unwrap();
-        if gone {
+        if case == "edited one is gone" {
             fs::remove_file(&row[0].path).unwrap();
+        } else if case == "edited one was changed" {
+            let text = fs::read_to_string(&row[0].path).unwrap();
+            let text = text.replace("AppImage\"\n", "AppImage\" -n\n");
+            fs::write(&row[0].path, text).unwrap();
+        } else if case == "new file is named" {
+            let e = NewEntry {
+                kind: Kind::AppImage(u.new.clone()),
+                name: "Second".into(),
+                ..entry.clone()
+            };
+            let p = create(&u.f.dirs(), &e, true, false).unwrap();
+            let text = fs::read_to_string(&p[0]).unwrap();
+            fs::write(&p[0], text.replace("AppImage\"\n", "AppImage\" -n\n")).unwrap();
         } else {
             let mut e = entry.clone();
             e.name = "Second".into();
@@ -1211,7 +1290,12 @@ fn replace_checks_every_launcher_before_moving_the_file() {
             old_file: OldFile::Delete,
         };
         let r = replace(&u.f.dirs(), &u.f.ai_dir(), &u.old, &u.new, &row, &entry, &o);
-        assert!(r.is_err() && u.new.exists() && u.old.exists(), "{r:?}");
+        let Err(CoreError::Launcher { path, .. }) = &r else {
+            panic!("{case}: {r:?}");
+        };
+        let edited = case.starts_with("edited");
+        assert_eq!(*path == row[0].path, edited, "{case}: {r:?}");
+        assert!(u.new.exists() && u.old.exists(), "{case}");
         assert!(!u.f.ai_dir().join("App-1.3.AppImage").exists());
     }
 }
