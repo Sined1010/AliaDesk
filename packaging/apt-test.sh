@@ -28,6 +28,8 @@ fresh() {
     repo=$(mktemp -d)
     dpkg-deb --root-owner-group -b "$work/pkg" "$repo/aliadesk_0.0.1-1_amd64.deb" > /dev/null
     "$here/apt-sign.sh" "$repo"
+    # file: accepts "./", the GitHub address does not
+    grep -q '^Filename: aliadesk_' "$repo/Packages"
 }
 check() { "$here/apt-check.sh" "$work/$1.sources" "$repo" "$2" > "$work/log" 2>&1; }
 refused() {

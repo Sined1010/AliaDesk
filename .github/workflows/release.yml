@@ -88,12 +88,14 @@ jobs:
             --verify-tag \
             --title "AliaDesk $GITHUB_REF_NAME" \
             --notes "Debian package for Pop!_OS COSMIC. Verify with: sha256sum -c SHA256SUMS"
-      - name: The address users have must serve this list
+      - name: The address users have must serve this list and package
         run: |
           uri=$(sed -n 's/^URIs: //p' packaging/aliadesk.sources)
+          deb=$(basename dist/*.deb)
           # "latest" may still point at the previous release for a moment
           for _ in 1 2 3 4 5 6; do
-            curl -fsSL "${uri}InRelease" | cmp - dist/InRelease && exit 0
+            curl -fsSL "${uri}InRelease" | cmp - dist/InRelease &&
+              curl -fsSL "$uri$deb" | cmp - "dist/$deb" && exit 0
             sleep 10
           done
           exit 1
