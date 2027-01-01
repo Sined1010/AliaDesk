@@ -44,30 +44,58 @@ jobs:
             target/debian/*.deb
             target/debian/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7 # publish waits for an approval
 
   publish:
     needs: build
     runs-on: ubuntu-24.04
+    # holds APT_SIGNING_KEY and asks for an approval
+    environment: release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: deb
+          path: dist
+      - run: sudo apt-get update && sudo apt-get install -y apt-utils
+      - name: Sign the package list
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          packaging/apt-sign.sh dist
+      - name: apt must accept it with the public key
+        run: packaging/apt-check.sh packaging/aliadesk.sources dist "$(dpkg-deb -f dist/*.deb Version)"
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum -c SHA256SUMS
           # the tag must still point at the commit this package was built from
           tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"
           if [ "$tag_sha" != "$GITHUB_SHA" ]; then
             echo "::error::$GITHUB_REF_NAME points at $tag_sha, this package was built from $GITHUB_SHA"
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" ./*.deb SHA256SUMS \
+          # all files in one call: gh publishes after the last upload, so apt never sees half a release
+          gh release create "$GITHUB_REF_NAME" dist/*.deb dist/SHA256SUMS \
+            dist/Packages dist/Packages.gz dist/InRelease packaging/aliadesk.sources \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "AliaDesk $GITHUB_REF_NAME" \
             --notes "Debian package for Pop!_OS COSMIC. Verify with: sha256sum -c SHA256SUMS"
+      - name: The address users have must serve this list and package
+        run: |
+          uri=$(sed -n 's/^URIs: //p' packaging/aliadesk.sources)
+          deb=$(basename dist/*.deb)
+          # "latest" may still point at the previous release for a moment
+          for _ in 1 2 3 4 5 6; do
+            curl -fsSL "${uri}InRelease" | cmp - dist/InRelease &&
+              curl -fsSL "$uri$deb" | cmp - "dist/$deb" && exit 0
+            sleep 10
+          done
+          exit 1

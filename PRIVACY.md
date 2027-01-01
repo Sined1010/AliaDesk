@@ -39,6 +39,10 @@ When AliaDesk starts, when you reload the list, after you save an entry and afte
 
 A newer version is recognized by its file name. AliaDesk does not check where the file came from or whether it is safe, and it changes nothing until you confirm. You can switch the search off or choose another folder in the settings. If it is off, none of these folders is searched.
 
+## Updates through apt
+
+AliaDesk never looks for updates of itself. If you add its package source, your system does that: apt then contacts GitHub whenever it refreshes its package lists or downloads an update, even when AliaDesk is not running. GitHub sees your IP address and the apt version, as with any download. Nothing is added unless you do it yourself. To stop it, delete `/etc/apt/sources.list.d/aliadesk.sources`.
+
 ## Check it yourself
 
 ```sh
