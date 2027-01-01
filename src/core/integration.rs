@@ -160,9 +160,21 @@ pub fn target_missing(m: &Managed) -> bool {
         })
 }
 
-/// Launcher text without its quoting and escapes, for comparing paths in it.
+/// A path or name without the characters a launcher quotes or doubles.
+fn bare(s: &str) -> String {
+    s.replace(['\\', '"', '%'], "")
+}
+
+/// Launcher text without its quoting and escapes, for comparing it with a `bare` path.
 fn plain(s: &str) -> String {
-    s.replace("\\s", " ").replace(['\\', '"', '%'], "")
+    let spaces = |part: &str| {
+        let escapes = ["\\s", "\\t", "\\n", "\\r"];
+        escapes
+            .iter()
+            .fold(part.to_owned(), |p, e| p.replace(e, " "))
+    };
+    // an escaped backslash first: the letter after it is no escape
+    bare(&s.split("\\\\").map(spaces).collect::<String>())
 }
 
 fn part_of_name(c: char) -> bool {
@@ -174,8 +186,8 @@ fn part_of_name(c: char) -> bool {
 /// full path counts. Unreadable counts as yes: the answer decides about deleting `old`.
 pub fn still_names(launcher: &Path, old: &Path, new: &Path) -> bool {
     let by_name = old.file_name().filter(|n| Some(*n) != new.file_name());
-    let needle = plain(&by_name.unwrap_or(old.as_os_str()).to_string_lossy());
-    let new = plain(&new.to_string_lossy());
+    let needle = bare(&by_name.unwrap_or(old.as_os_str()).to_string_lossy());
+    let new = bare(&new.to_string_lossy());
     let names = |line: &str| {
         let line = plain(line);
         let key = line.split('=').next().unwrap_or_default().trim();
@@ -204,7 +216,7 @@ pub fn still_names(launcher: &Path, old: &Path, new: &Path) -> bool {
 /// this file, `skip` aside. Compares the raw text without quoting, so one hit too many is
 /// possible, but `LM-App` is not `App`.
 pub fn mentions(dirs: &XdgDirs, file_name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
-    let name = plain(file_name);
+    let name = bare(file_name);
     let names = |text: &str| {
         text.match_indices(&name)
             .any(|(i, _)| !text[..i].ends_with(part_of_name))

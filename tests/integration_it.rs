@@ -551,10 +551,20 @@ fn still_names_sees_every_spelling_of_a_path() {
         "/x/App-1.AppImage",
         "/x/N"
     ));
-    for word in ["a;App-1", "'App-1' -n", "(App-1)"] {
+    for word in [
+        "a;App-1",
+        "'App-1' -n",
+        "(App-1)",
+        r"a;\tApp-1",
+        r"a\nApp-1\nb",
+        r"/x/App-1\rb",
+    ] {
         let line = format!("Exec=sh -c \"{word}\"");
         assert!(hit(&line, "/x/App-1", "/x/N"), "{line}");
     }
+    // an escaped backslash before a letter is no tab, in the line or in the name
+    assert!(hit(r#"Exec=sh -c "\\tool""#, "/x/tool", "/x/N"));
+    assert!(hit(r#"Exec="/x/a\\\\tb""#, r"/x/a\tb", "/x/N"));
     assert!(!hit("Exec=LM-App", "/x/App", "/x/N"));
     assert!(!hit("Name=App", "/x/App", "/x/N"));
     // the old name inside the new path is not the old file
