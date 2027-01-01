@@ -41,7 +41,7 @@ A newer version is recognized by its file name. AliaDesk does not check where th
 
 ## Updates through apt
 
-AliaDesk never looks for updates of itself. If you add its package source, your system does that: apt then contacts GitHub whenever it refreshes its package lists, even when AliaDesk is not running. GitHub sees your IP address and the apt version, as with any download. Nothing is added unless you run the command from the README. To stop it, delete `/etc/apt/sources.list.d/aliadesk.sources`.
+AliaDesk never looks for updates of itself. If you add its package source, your system does that: apt then contacts GitHub whenever it refreshes its package lists, even when AliaDesk is not running. GitHub sees your IP address and the apt version, as with any download. Nothing is added unless you do it yourself. To stop it, delete `/etc/apt/sources.list.d/aliadesk.sources`.
 
 ## Check it yourself
 

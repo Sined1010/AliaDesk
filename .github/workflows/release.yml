@@ -91,4 +91,9 @@ jobs:
       - name: The address users have must serve this list
         run: |
           uri=$(sed -n 's/^URIs: //p' packaging/aliadesk.sources)
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "${uri}InRelease" | cmp - dist/InRelease
+          # "latest" may still point at the previous release for a moment
+          for _ in 1 2 3 4 5 6; do
+            curl -fsSL "${uri}InRelease" | cmp - dist/InRelease && exit 0
+            sleep 10
+          done
+          exit 1

@@ -1,6 +1,6 @@
 #!/bin/sh
 # apt-check.sh SOURCES DIR VERSION: does apt accept the package source in DIR with the key in SOURCES?
-# Uses its own apt folders and never touches the system.
+# Uses its own apt folders, not the package lists of the system.
 set -eu
 export LC_ALL=C
 dir=$(realpath "$2")

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Signs a probe package with a throwaway key. apt must take it and refuse every broken variant.
-# Changes nothing on the system, leaves small folders in the temp directory.
+# Installs nothing, leaves small folders in the temp directory.
 set -eu
 here=$(dirname "$(realpath "$0")")
 work=$(mktemp -d)
@@ -22,6 +22,7 @@ for key in wrong good; do
     { cat "$work/none.sources"; gpg --armor --export | sed 's/^$/./; s/^/ /'; } > "$work/$key.sources"
 done
 # from here on GNUPGHOME is the good key
+trap 'for key in wrong good; do GNUPGHOME="$work/$key" gpgconf --kill gpg-agent || true; done' EXIT
 
 fresh() {
     repo=$(mktemp -d)
