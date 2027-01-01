@@ -22,5 +22,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - name: Package source, with a throwaway key
+        run: sudo apt-get install -y apt-utils && packaging/apt-test.sh
       - run: cargo install --locked cargo-deny@0.22.3
       - run: cargo deny check
