@@ -87,7 +87,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "AliaDesk $GITHUB_REF_NAME" \
-            --notes "Debian package for Pop!_OS COSMIC. Verify with: sha256sum -c SHA256SUMS"
+            --notes-file packaging/release-notes.md
       - name: The address users have must serve this list and package
         run: |
           uri=$(sed -n 's/^URIs: //p' packaging/aliadesk.sources)
