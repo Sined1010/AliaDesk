@@ -80,13 +80,15 @@ AliaDesk uses [libcosmic](https://github.com/pop-os/libcosmic), the toolkit of t
 
 ## Install
 
-Open a terminal and run this line. It downloads AliaDesk and installs it; `sudo` asks for your password.
+Open a terminal and run this line; `sudo` asks for your password. It adds the AliaDesk package source, so new versions arrive with your system updates, in the COSMIC Store or through `apt`. It also works if you already installed the `.deb`. AliaDesk itself stays offline; your system contacts GitHub for the updates ([details](PRIVACY.md#updates-through-apt)).
 
 ```sh
-curl -fLO https://github.com/Sined1010/AliaDesk/releases/download/v0.2.0/aliadesk_0.2.0-1_amd64.deb && sudo apt install ./aliadesk_0.2.0-1_amd64.deb
+sudo curl -fsSLo /etc/apt/sources.list.d/aliadesk.sources https://github.com/Sined1010/AliaDesk/releases/latest/download/aliadesk.sources && sudo apt update && sudo apt install aliadesk
 ```
 
-You can also download the `.deb` and `SHA256SUMS` from the [latest release](https://github.com/Sined1010/AliaDesk/releases/latest), check the file and install it yourself:
+To remove the package source again, run `sudo rm /etc/apt/sources.list.d/aliadesk.sources`. AliaDesk stays installed but gets no more updates.
+
+To install without updates, download the `.deb` and `SHA256SUMS` from the [latest release](https://github.com/Sined1010/AliaDesk/releases/latest), check the file and install it yourself:
 
 ```sh
 sha256sum -c SHA256SUMS
