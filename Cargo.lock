@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "aliadesk"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cosmic-freedesktop-icons 0.4.0 (git+https://github.com/pop-os/freedesktop-icons?rev=a06777ce761ee553546df64c0f3ac09234c907e5)",
  "dirs",

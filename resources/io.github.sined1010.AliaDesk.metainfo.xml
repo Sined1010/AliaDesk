@@ -36,6 +36,24 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.1" date="2027-01-02">
+      <description>
+        <ul>
+          <li>Keeps lines you added by hand to a launcher made with AliaDesk</li>
+          <li>Moving an AppImage takes its existing launchers along, or stops before the move and names the launcher that cannot follow</li>
+          <li>Keeps an old AppImage in more cases where a launcher still names it</li>
+          <li>Shows errors in the form without scrolling</li>
+          <li>New versions can arrive with your system updates once you add the package source</li>
+        </ul>
+        <ul xml:lang="de">
+          <li>Behält Zeilen, die du von Hand in einer mit AliaDesk angelegten Verknüpfung ergänzt hast</li>
+          <li>Beim Verschieben einer AppImage ziehen ihre vorhandenen Verknüpfungen mit um; geht das nicht, bricht AliaDesk vorher ab und nennt die Verknüpfung</li>
+          <li>Behält eine alte AppImage in mehr Fällen, in denen eine Verknüpfung sie noch nennt</li>
+          <li>Zeigt Fehler im Formular ohne Scrollen</li>
+          <li>Neue Versionen können mit den Systemupdates kommen, wenn du die Paketquelle einrichtest</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-27">
       <description>
         <ul>
